@@ -15,7 +15,7 @@ let activePage: MountedPage | null = null;
 let activeKey = '';
 
 function renderRoute(route: ParsedRoute): void {
-  const nextKey = `${route.name}|${route.params.to}|${route.params.msg}|${route.params.theme}`;
+  const nextKey = `${route.name}|${route.params.u}|${route.params.to}|${route.params.msg}|${route.params.theme}`;
   if (nextKey === activeKey && activePage) {
     return;
   }
@@ -27,14 +27,18 @@ function renderRoute(route: ParsedRoute): void {
   }
 
   if (route.name === 'noel') {
-    document.title = 'Merry Christmas ✦ noel.js';
+    document.title = route.params.u
+      ? `Merry Christmas ✦ @${route.params.u}`
+      : 'Merry Christmas ✦ noel.js';
     activePage = mountNoelPage(rootEl!, route.params);
   } else if (route.name === 'admin') {
-    document.title = 'Quản Lý Ảnh Giáng Sinh (Tối Đa 20 Ảnh)';
+    document.title = 'Quản Lý Tài Khoản & 20 Ảnh Giáng Sinh';
     activePage = mountAdminPage(rootEl!);
   } else {
-    document.title = 'Cây Voxel QR 4 Mùa — 3D Orthographic Illusion';
-    activePage = mountHomePage(rootEl!, route.params.to);
+    document.title = route.params.u
+      ? `Cây Voxel QR 4 Mùa — @${route.params.u}`
+      : 'Cây Voxel QR 4 Mùa — 3D Orthographic Illusion';
+    activePage = mountHomePage(rootEl!, route.params);
   }
 }
 

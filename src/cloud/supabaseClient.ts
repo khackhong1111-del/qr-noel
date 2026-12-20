@@ -1,12 +1,31 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { sanitizeUserSlug } from '../router.ts';
 
-export const MAX_CLOUD_PHOTOS = 20;
+export const MAX_PHOTOS_PER_USER = 20;
+export const MAX_CLOUD_PHOTOS = MAX_PHOTOS_PER_USER;
+
 const PHOTO_BUCKET = 'noel-photos';
 const PHOTO_TABLE = 'noel_photos';
-const OWNER_TABLE = 'app_owner';
+const PROFILE_TABLE = 'user_profiles';
+
+export type UserRole = 'owner' | 'member';
+
+export interface UserProfile {
+  user_id: string;
+  slug: string;
+  display_name: string;
+  default_to: string;
+  default_msg: string;
+  role: UserRole;
+  max_photos: number;
+  is_active: boolean;
+  created_at: string;
+}
 
 export interface CloudPhoto {
   id: string;
+  owner_id: string;
+  owner_slug: string;
   storage_path: string;
   public_url: string;
   caption: string;
@@ -14,11 +33,28 @@ export interface CloudPhoto {
   created_at: string;
 }
 
-export interface OwnerSessionState {
+export interface PublicGalleryResult {
+  profile: UserProfile | null;
+  photos: CloudPhoto[];
+}
+
+export interface UserSessionState {
   signedIn: boolean;
   email: string | null;
   userId: string | null;
-  isOwner: boolean;
+  profile: UserProfile | null;
+}
+
+export interface OwnerUserSummary {
+  profile: UserProfile;
+  photoCount: number;
+}
+
+export interface ProfileInput {
+  slug: string;
+  display_name: string;
+  default_to: string;
+  default_msg: string;
 }
 
 let cachedClient: SupabaseClient | null = null;
@@ -47,58 +83,102 @@ function getClient(): SupabaseClient | null {
   return cachedClient;
 }
 
-export async function fetchCloudPhotos(): Promise<CloudPhoto[]> {
+const PROFILE_SELECT =
+  'user_id, slug, display_name, default_to, default_msg, role, max_photos, is_active, created_at';
+const PHOTO_SELECT =
+  'id, owner_id, owner_slug, storage_path, public_url, caption, sort_order, created_at';
+
+export async function fetchPublicGallery(slug?: string): Promise<PublicGalleryResult> {
   const client = getClient();
-  if (!client) return [];
+  if (!client) return { profile: null, photos: [] };
+
   try {
-    const { data, error } = await client
+    const cleanSlug = sanitizeUserSlug(slug);
+    let profileQuery = client.from(PROFILE_TABLE).select(PROFILE_SELECT).eq('is_active', true);
+
+    if (cleanSlug) {
+      profileQuery = profileQuery.eq('slug', cleanSlug);
+    } else {
+      profileQuery = profileQuery.eq('role', 'owner');
+    }
+
+    const { data: profileData, error: profErr } = await profileQuery.maybeSingle();
+    if (profErr || !profileData) {
+      return { profile: null, photos: [] };
+    }
+
+    const profile = profileData as UserProfile;
+    const { data: photoData, error: photoErr } = await client
       .from(PHOTO_TABLE)
-      .select('id, storage_path, public_url, caption, sort_order, created_at')
+      .select(PHOTO_SELECT)
+      .eq('owner_slug', profile.slug)
       .order('sort_order', { ascending: true })
       .order('created_at', { ascending: true })
-      .limit(MAX_CLOUD_PHOTOS);
-    if (error || !data) {
-      return [];
+      .limit(profile.max_photos || MAX_PHOTOS_PER_USER);
+
+    if (photoErr || !photoData) {
+      return { profile, photos: [] };
     }
-    return data as CloudPhoto[];
+    return { profile, photos: photoData as CloudPhoto[] };
   } catch {
-    return [];
+    return { profile: null, photos: [] };
   }
 }
 
-async function checkIsOwner(client: SupabaseClient, userId: string): Promise<boolean> {
+export async function fetchMyPhotos(userId: string): Promise<CloudPhoto[]> {
+  const client = getClient();
+  if (!client || !userId) return [];
   const { data, error } = await client
-    .from(OWNER_TABLE)
-    .select('user_id')
-    .eq('user_id', userId)
-    .maybeSingle();
-  if (error || !data) return false;
-  return true;
+    .from(PHOTO_TABLE)
+    .select(PHOTO_SELECT)
+    .eq('owner_id', userId)
+    .order('sort_order', { ascending: true })
+    .order('created_at', { ascending: true })
+    .limit(MAX_PHOTOS_PER_USER);
+  if (error || !data) return [];
+  return data as CloudPhoto[];
 }
 
-export async function getCurrentOwnerSession(): Promise<OwnerSessionState> {
+export async function fetchPhotosByOwnerId(ownerId: string): Promise<CloudPhoto[]> {
+  return fetchMyPhotos(ownerId);
+}
+
+async function fetchProfileByUserId(
+  client: SupabaseClient,
+  userId: string,
+): Promise<UserProfile | null> {
+  const { data, error } = await client
+    .from(PROFILE_TABLE)
+    .select(PROFILE_SELECT)
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return data as UserProfile;
+}
+
+export async function getCurrentUserSession(): Promise<UserSessionState> {
   const client = getClient();
   if (!client) {
-    return { signedIn: false, email: null, userId: null, isOwner: false };
+    return { signedIn: false, email: null, userId: null, profile: null };
   }
   const { data, error } = await client.auth.getSession();
   const user = data.session?.user;
   if (error || !user) {
-    return { signedIn: false, email: null, userId: null, isOwner: false };
+    return { signedIn: false, email: null, userId: null, profile: null };
   }
-  const isOwner = await checkIsOwner(client, user.id);
+  const profile = await fetchProfileByUserId(client, user.id);
   return {
     signedIn: true,
     email: user.email ?? null,
     userId: user.id,
-    isOwner,
+    profile,
   };
 }
 
-export async function signInOwner(
+export async function signInUser(
   email: string,
   password: string,
-): Promise<{ ok: true; email: string; isOwner: boolean } | { ok: false; error: string }> {
+): Promise<{ ok: true; state: UserSessionState } | { ok: false; error: string }> {
   const client = getClient();
   if (!client) {
     return { ok: false, error: 'Chưa cấu hình VITE_SUPABASE_URL và VITE_SUPABASE_ANON_KEY.' };
@@ -108,20 +188,102 @@ export async function signInOwner(
     password,
   });
   if (error || !data.user) {
-    return { ok: false, error: error?.message || 'Đăng nhập thất bại. Kiểm tra email và mật khẩu.' };
+    return {
+      ok: false,
+      error: error?.message || 'Đăng nhập thất bại. Kiểm tra lại email và mật khẩu.',
+    };
   }
-  const isOwner = await checkIsOwner(client, data.user.id);
+  const profile = await fetchProfileByUserId(client, data.user.id);
   return {
     ok: true,
-    email: data.user.email ?? email.trim(),
-    isOwner,
+    state: {
+      signedIn: true,
+      email: data.user.email ?? email.trim(),
+      userId: data.user.id,
+      profile,
+    },
   };
 }
 
-export async function signOutOwner(): Promise<void> {
+export async function signOutUser(): Promise<void> {
   const client = getClient();
   if (!client) return;
   await client.auth.signOut();
+}
+
+export async function createMyProfile(input: ProfileInput): Promise<UserProfile> {
+  const client = getClient();
+  if (!client) throw new Error('Chưa cấu hình Supabase.');
+
+  const session = await getCurrentUserSession();
+  if (!session.signedIn || !session.userId) {
+    throw new Error('Vui lòng đăng nhập lại.');
+  }
+
+  const slug = sanitizeUserSlug(input.slug);
+  if (!slug) {
+    throw new Error('Mã @slug phải từ 2–24 ký tự (chỉ gồm chữ thường a-z, số 0-9 và dấu -).');
+  }
+
+  const { data, error } = await client
+    .from(PROFILE_TABLE)
+    .insert({
+      user_id: session.userId,
+      slug,
+      display_name: input.display_name.trim().slice(0, 40) || slug,
+      default_to: input.default_to.trim().slice(0, 28) || 'My Love',
+      default_msg: input.default_msg.trim().slice(0, 48) || 'Merry Christmas',
+      role: 'member',
+      max_photos: MAX_PHOTOS_PER_USER,
+      is_active: true,
+    })
+    .select(PROFILE_SELECT)
+    .single();
+
+  if (error || !data) {
+    const msg = error?.message ?? 'Không tạo được hồ sơ.';
+    if (msg.toLowerCase().includes('duplicate') || msg.includes('23505')) {
+      throw new Error(`Mã @${slug} đã có người dùng. Hãy chọn tên khác!`);
+    }
+    throw new Error(msg);
+  }
+  return data as UserProfile;
+}
+
+export async function updateMyProfile(input: ProfileInput): Promise<UserProfile> {
+  const client = getClient();
+  if (!client) throw new Error('Chưa cấu hình Supabase.');
+
+  const session = await getCurrentUserSession();
+  if (!session.signedIn || !session.userId) {
+    throw new Error('Vui lòng đăng nhập lại.');
+  }
+
+  const slug = sanitizeUserSlug(input.slug);
+  if (!slug) {
+    throw new Error('Mã @slug phải từ 2–24 ký tự (chỉ gồm chữ thường a-z, số 0-9 và dấu -).');
+  }
+
+  const { data, error } = await client
+    .from(PROFILE_TABLE)
+    .update({
+      slug,
+      display_name: input.display_name.trim().slice(0, 40) || slug,
+      default_to: input.default_to.trim().slice(0, 28) || 'My Love',
+      default_msg: input.default_msg.trim().slice(0, 48) || 'Merry Christmas',
+    })
+    .eq('user_id', session.userId)
+    .select(PROFILE_SELECT)
+    .single();
+
+  if (error || !data) {
+    const msg = error?.message ?? 'Không lưu được cài đặt.';
+    if (msg.toLowerCase().includes('duplicate') || msg.includes('23505')) {
+      throw new Error(`Mã @${slug} đã được dùng bởi tài khoản khác.`);
+    }
+    throw new Error(msg);
+  }
+  return data as UserProfile;
 }
 
 function compressImageToSquareJpeg(file: File, targetSize = 900, quality = 0.86): Promise<Blob> {
@@ -179,23 +341,27 @@ function createSafeUuid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export async function uploadCloudPhoto(file: File, caption = ''): Promise<CloudPhoto> {
+export async function uploadMyPhoto(file: File, caption = ''): Promise<CloudPhoto> {
   const client = getClient();
-  if (!client) {
-    throw new Error('Chưa cấu hình Supabase.');
+  if (!client) throw new Error('Chưa cấu hình Supabase.');
+
+  const session = await getCurrentUserSession();
+  if (!session.signedIn || !session.userId || !session.profile) {
+    throw new Error('Vui lòng đăng nhập và tạo mã @slug trước khi tải ảnh.');
   }
-  const session = await getCurrentOwnerSession();
-  if (!session.signedIn || !session.userId || !session.isOwner) {
-    throw new Error('Chỉ tài khoản chủ sở hữu mới được tải ảnh lên.');
+  if (!session.profile.is_active) {
+    throw new Error('Tài khoản đang tạm khóa bởi Chủ Tổng.');
   }
 
-  const existing = await fetchCloudPhotos();
-  if (existing.length >= MAX_CLOUD_PHOTOS) {
-    throw new Error(`Đã đạt giới hạn tối đa ${MAX_CLOUD_PHOTOS} ảnh.`);
+  const maxLimit = session.profile.max_photos || MAX_PHOTOS_PER_USER;
+  const existing = await fetchMyPhotos(session.userId);
+  if (existing.length >= maxLimit) {
+    throw new Error(`Bạn đã đạt giới hạn tối đa ${maxLimit} ảnh.`);
   }
 
   const jpegBlob = await compressImageToSquareJpeg(file, 900, 0.86);
-  const storagePath = `photos/${createSafeUuid()}.jpg`;
+  // Strictly isolate every user's uploads inside users/<auth.uid()>/<uuid>.jpg
+  const storagePath = `users/${session.userId}/${createSafeUuid()}.jpg`;
 
   const { error: uploadErr } = await client.storage
     .from(PHOTO_BUCKET)
@@ -216,21 +382,24 @@ export async function uploadCloudPhoto(file: File, caption = ''): Promise<CloudP
   const { data: inserted, error: dbErr } = await client
     .from(PHOTO_TABLE)
     .insert({
+      owner_id: session.userId,
+      owner_slug: session.profile.slug,
       storage_path: storagePath,
       public_url: publicUrl,
       caption: cleanCaption,
       sort_order: nextOrder,
-      uploaded_by: session.userId,
     })
-    .select('id, storage_path, public_url, caption, sort_order, created_at')
+    .select(PHOTO_SELECT)
     .single();
 
   if (dbErr || !inserted) {
-    // Clean up orphaned storage file if DB insert or 20-photo trigger rejected it
     await client.storage.from(PHOTO_BUCKET).remove([storagePath]);
     const msg = dbErr?.message ?? 'Không lưu được thông tin ảnh.';
     if (msg.includes('PHOTO_LIMIT_REACHED')) {
-      throw new Error(`Đã đạt giới hạn tối đa ${MAX_CLOUD_PHOTOS} ảnh.`);
+      throw new Error(`Bạn đã đạt giới hạn tối đa ${maxLimit} ảnh.`);
+    }
+    if (msg.includes('ACCOUNT_DISABLED')) {
+      throw new Error('Tài khoản đang tạm khóa.');
     }
     throw new Error(`Lưu metadata ảnh thất bại: ${msg}`);
   }
@@ -240,12 +409,55 @@ export async function uploadCloudPhoto(file: File, caption = ''): Promise<CloudP
 
 export async function deleteCloudPhoto(photo: CloudPhoto): Promise<void> {
   const client = getClient();
-  if (!client) {
-    throw new Error('Chưa cấu hình Supabase.');
-  }
+  if (!client) throw new Error('Chưa cấu hình Supabase.');
+
   const { error: dbErr } = await client.from(PHOTO_TABLE).delete().eq('id', photo.id);
   if (dbErr) {
     throw new Error(`Không xóa được ảnh: ${dbErr.message}`);
   }
   await client.storage.from(PHOTO_BUCKET).remove([photo.storage_path]);
+}
+
+// =============================================================================
+// MASTER OWNER MODERATION APIs (RLS enforces public.is_owner())
+// =============================================================================
+export async function fetchAllUsersForOwner(): Promise<OwnerUserSummary[]> {
+  const client = getClient();
+  if (!client) return [];
+
+  const { data: profilesData, error: profErr } = await client
+    .from(PROFILE_TABLE)
+    .select(PROFILE_SELECT)
+    .order('role', { ascending: false }) // 'owner' first
+    .order('created_at', { ascending: true });
+
+  if (profErr || !profilesData) {
+    throw new Error(profErr?.message || 'Không tải được danh sách người dùng.');
+  }
+
+  const { data: countRows } = await client.from(PHOTO_TABLE).select('owner_id');
+  const counts = new Map<string, number>();
+  if (Array.isArray(countRows)) {
+    for (const row of countRows as Array<{ owner_id: string }>) {
+      counts.set(row.owner_id, (counts.get(row.owner_id) ?? 0) + 1);
+    }
+  }
+
+  return (profilesData as UserProfile[]).map((profile) => ({
+    profile,
+    photoCount: counts.get(profile.user_id) ?? 0,
+  }));
+}
+
+export async function setUserActiveStatus(userId: string, isActive: boolean): Promise<void> {
+  const client = getClient();
+  if (!client) throw new Error('Chưa cấu hình Supabase.');
+
+  const { error } = await client
+    .from(PROFILE_TABLE)
+    .update({ is_active: isActive })
+    .eq('user_id', userId);
+  if (error) {
+    throw new Error(`Không cập nhật được trạng thái tài khoản: ${error.message}`);
+  }
 }

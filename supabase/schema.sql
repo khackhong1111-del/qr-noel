@@ -1,32 +1,48 @@
 -- =============================================================================
--- SUPABASE SCHEMA: CÂY VOXEL QR 4 MÙA + NOEL.JS (1 CHỦ SỞ HỮU • TỐI ĐA 20 ẢNH)
+-- SUPABASE SCHEMA: ĐA NGƯỜI DÙ (5–10 TÀI KHOẢN) + 1 CHỦ TỔNG • 20 ẢNH / NGƯỜI
 -- =============================================================================
--- HƯỚNG DẪN CÀI ĐẶT (chỉ làm đúng 1 lần trên Supabase Free):
--- 1. Tạo dự án mới trên https://supabase.com (chọn gói Free, region Singapore).
--- 2. Vào SQL Editor -> New query -> dán toàn bộ file này -> bấm Run.
--- 3. Vào Authentication -> Providers -> Email:
---    - TẮT "Enable Email Signups" (hoặc tắt Sign-ups trong Auth Settings) để
---      người lạ không thể tự đăng ký tài khoản.
--- 4. Vào Authentication -> Users -> Add user -> Create new user:
---    - Nhập email & mật khẩu mạnh cho DUY NHẤT tài khoản chủ sở hữu.
---    - Tích "Auto Confirm User".
--- 5. Chạy câu lệnh SQL sau (thay đúng email của bạn) để khóa quyền chủ:
---      INSERT INTO public.app_owner (user_id, display_name)
---      SELECT id, 'Chủ sở hữu' FROM auth.users
---      WHERE email = 'your-owner@email.com';
+-- Mỗi tài khoản có:
+--   - Email + mật khẩu riêng trên Supabase Auth
+--   - Mã định danh @slug riêng (vd: lan-anh, minh) -> mã QR 4 mùa riêng (#/?u=slug)
+--     và trang đích noel.js riêng (#/noel?u=slug)
+--   - Kho tối đa 20 ảnh riêng biệt (cô lập bằng RLS + folder users/<uuid>/...)
+--   - 1 tài khoản Chủ Tổng (role = 'owner') quản trị toàn bộ danh sách người dùng
+--
+-- HƯỚNG DẪN CÀI ĐẶT (trên Supabase Free mới):
+-- 1. Vào SQL Editor -> New query -> dán toàn bộ file này -> Run.
+-- 2. Vào Authentication -> Providers -> Email (hoặc Auth Settings):
+--    - TẮT "Enable Email Signups" để người lạ không tự đăng ký tài khoản.
+-- 3. Vào Authentication -> Users -> Add user -> Create new user:
+--    - Tạo 1 tài khoản Chủ Tổng + 5–10 tài khoản Thành Viên (tích Auto Confirm User).
+-- 4. Chạy câu SQL gắn quyền Chủ Tổng cho DUY NHẤT email của bạn:
+--      INSERT INTO public.user_profiles (user_id, slug, display_name, default_to, default_msg, role, max_photos)
+--      SELECT id, 'admin', 'Chủ sở hữu', 'My Love', 'Merry Christmas', 'owner', 20
+--      FROM auth.users WHERE email = 'your-owner@email.com';
+-- 5. Các thành viên còn lại chỉ cần đăng nhập /#/admin lần đầu để tự chọn @slug
+--    và tải tối đa 20 ảnh của riêng mình!
 -- =============================================================================
 
 create extension if not exists pgcrypto;
 
--- 1. Bảng khóa duy nhất 1 tài khoản chủ sở hữu (ràng buộc singleton)
-create table if not exists public.app_owner (
-  singleton boolean primary key default true check (singleton),
-  user_id uuid not null unique references auth.users(id) on delete cascade,
-  display_name text not null default 'Chủ sở hữu',
+-- 1. Bảng hồ sơ người dùng (khóa duy nhất 1 tài khoản Chủ Tổng role = 'owner')
+create table if not exists public.user_profiles (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  slug text not null unique check (slug ~ '^[a-z0-9][a-z0-9-]{1,23}$'),
+  display_name text not null default '' check (char_length(display_name) <= 40),
+  default_to text not null default 'My Love' check (char_length(default_to) <= 28),
+  default_msg text not null default 'Merry Christmas' check (char_length(default_msg) <= 48),
+  role text not null default 'member' check (role in ('owner', 'member')),
+  max_photos integer not null default 20 check (max_photos between 1 and 20),
+  is_active boolean not null default true,
   created_at timestamptz not null default now()
 );
 
--- Hàm kiểm tra người đang đăng nhập có phải tài khoản chủ hay không
+-- Đảm bảo toàn hệ thống chỉ có DUY NHẤT 1 tài khoản chủ tổng
+create unique index if not exists idx_user_profiles_single_owner
+  on public.user_profiles (role)
+  where role = 'owner';
+
+-- Hàm kiểm tra tài khoản hiện tại có phải Chủ Tổng đang hoạt động không
 create or replace function public.is_owner()
 returns boolean
 language sql
@@ -36,58 +52,160 @@ set search_path = public
 as $$
   select exists (
     select 1
-    from public.app_owner
+    from public.user_profiles
     where user_id = auth.uid()
+      and role = 'owner'
+      and is_active = true
   );
 $$;
 
 revoke all on function public.is_owner() from public;
 grant execute on function public.is_owner() to anon, authenticated;
 
--- 2. Bảng lưu danh sách ảnh kỷ niệm dùng chung (tối đa 20 ảnh)
-create table if not exists public.noel_photos (
-  id uuid primary key default gen_random_uuid(),
-  storage_path text not null unique,
-  public_url text not null,
-  caption text not null default '' check (char_length(caption) <= 60),
-  sort_order integer not null default 0,
-  uploaded_by uuid not null references auth.users(id),
-  created_at timestamptz not null default now()
-);
-
--- Trigger khóa cứng tối đa 20 ảnh ngay trên database (chống race condition khi tải song song)
-create or replace function public.enforce_max_20_noel_photos()
+-- Ngăn thành viên thường tự nâng quyền role / max_photos / is_active
+create or replace function public.guard_user_profile_update()
 returns trigger
 language plpgsql
 security definer
 set search_path = public
 as $$
 begin
-  perform pg_advisory_xact_lock(904202520);
-  if (select count(*) from public.noel_photos) >= 20 then
-    raise exception 'PHOTO_LIMIT_REACHED: Maximum 20 photos allowed';
+  if not public.is_owner() then
+    if new.role is distinct from old.role
+       or new.max_photos is distinct from old.max_photos
+       or new.is_active is distinct from old.is_active then
+      raise exception 'FORBIDDEN_PROFILE_FIELD: Only owner can change role, max_photos, or is_active';
+    end if;
   end if;
   return new;
 end;
 $$;
 
-drop trigger if exists trg_noel_photos_max_20 on public.noel_photos;
-create trigger trg_noel_photos_max_20
+drop trigger if exists trg_guard_user_profile_update on public.user_profiles;
+create trigger trg_guard_user_profile_update
+  before update on public.user_profiles
+  for each row
+  execute function public.guard_user_profile_update();
+
+-- 2. Bảng ảnh kỷ niệm tách biệt theo từng người dùng
+create table if not exists public.noel_photos (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references public.user_profiles(user_id) on delete cascade,
+  owner_slug text not null,
+  storage_path text not null unique,
+  public_url text not null,
+  caption text not null default '' check (char_length(caption) <= 60),
+  sort_order integer not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_noel_photos_owner_slug
+  on public.noel_photos (owner_slug, sort_order, created_at);
+
+create index if not exists idx_noel_photos_owner_id
+  on public.noel_photos (owner_id);
+
+-- Trigger khóa cứng tối đa 20 ảnh / MỖI NGƯỜI DÙNG & chống giả mạo owner_slug
+create or replace function public.enforce_per_user_photo_limit()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_slug text;
+  v_max_photos integer;
+  v_is_active boolean;
+begin
+  perform pg_advisory_xact_lock(hashtext(new.owner_id::text));
+
+  select slug, max_photos, is_active
+    into v_slug, v_max_photos, v_is_active
+  from public.user_profiles
+  where user_id = new.owner_id;
+
+  if not found then
+    raise exception 'PROFILE_NOT_FOUND: Please create your profile slug first';
+  end if;
+
+  if not v_is_active then
+    raise exception 'ACCOUNT_DISABLED: This account has been disabled by owner';
+  end if;
+
+  new.owner_slug := v_slug;
+
+  if (select count(*) from public.noel_photos where owner_id = new.owner_id) >= v_max_photos then
+    raise exception 'PHOTO_LIMIT_REACHED: Maximum 20 photos per user';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_enforce_per_user_photo_limit on public.noel_photos;
+create trigger trg_enforce_per_user_photo_limit
   before insert on public.noel_photos
   for each row
-  execute function public.enforce_max_20_noel_photos();
+  execute function public.enforce_per_user_photo_limit();
+
+-- Tự đồng bộ owner_slug trong noel_photos khi người dùng đổi @slug
+create or replace function public.sync_photo_owner_slug()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.slug is distinct from old.slug then
+    update public.noel_photos
+      set owner_slug = new.slug
+    where owner_id = new.user_id;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_sync_photo_owner_slug on public.user_profiles;
+create trigger trg_sync_photo_owner_slug
+  after update of slug on public.user_profiles
+  for each row
+  execute function public.sync_photo_owner_slug();
 
 -- 3. Bật Row Level Security (RLS)
-alter table public.app_owner enable row level security;
+alter table public.user_profiles enable row level security;
 alter table public.noel_photos enable row level security;
 
-drop policy if exists "Owner can read own row" on public.app_owner;
-create policy "Owner can read own row"
-  on public.app_owner
+-- user_profiles policies (không chứa email/mật khẩu nên công khai đọc slug & lời chúc mặc định)
+drop policy if exists "Public can view user profiles" on public.user_profiles;
+create policy "Public can view user profiles"
+  on public.user_profiles
   for select
-  to authenticated
-  using (user_id = auth.uid());
+  to anon, authenticated
+  using (true);
 
+drop policy if exists "User creates own member profile" on public.user_profiles;
+create policy "User creates own member profile"
+  on public.user_profiles
+  for insert
+  to authenticated
+  with check ((user_id = auth.uid() and role = 'member') or public.is_owner());
+
+drop policy if exists "User updates own profile or owner" on public.user_profiles;
+create policy "User updates own profile or owner"
+  on public.user_profiles
+  for update
+  to authenticated
+  using (user_id = auth.uid() or public.is_owner())
+  with check (user_id = auth.uid() or public.is_owner());
+
+drop policy if exists "Owner can delete profiles" on public.user_profiles;
+create policy "Owner can delete profiles"
+  on public.user_profiles
+  for delete
+  to authenticated
+  using (public.is_owner());
+
+-- noel_photos policies (công khai đọc theo slug để mọi máy quét QR đều xem được)
 drop policy if exists "Public can view noel photos" on public.noel_photos;
 create policy "Public can view noel photos"
   on public.noel_photos
@@ -95,27 +213,27 @@ create policy "Public can view noel photos"
   to anon, authenticated
   using (true);
 
-drop policy if exists "Owner can insert noel photos" on public.noel_photos;
-create policy "Owner can insert noel photos"
+drop policy if exists "User inserts own photos or owner" on public.noel_photos;
+create policy "User inserts own photos or owner"
   on public.noel_photos
   for insert
   to authenticated
-  with check (public.is_owner() and uploaded_by = auth.uid());
+  with check (owner_id = auth.uid() or public.is_owner());
 
-drop policy if exists "Owner can update noel photos" on public.noel_photos;
-create policy "Owner can update noel photos"
+drop policy if exists "User updates own photos or owner" on public.noel_photos;
+create policy "User updates own photos or owner"
   on public.noel_photos
   for update
   to authenticated
-  using (public.is_owner())
-  with check (public.is_owner());
+  using (owner_id = auth.uid() or public.is_owner())
+  with check (owner_id = auth.uid() or public.is_owner());
 
-drop policy if exists "Owner can delete noel photos" on public.noel_photos;
-create policy "Owner can delete noel photos"
+drop policy if exists "User deletes own photos or owner" on public.noel_photos;
+create policy "User deletes own photos or owner"
   on public.noel_photos
   for delete
   to authenticated
-  using (public.is_owner());
+  using (owner_id = auth.uid() or public.is_owner());
 
 -- 4. Tạo public bucket noel-photos (tối đa 5MB/file, chỉ nhận ảnh JPG/PNG/WebP)
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
@@ -139,24 +257,49 @@ create policy "Public read noel-photos bucket"
   to anon, authenticated
   using (bucket_id = 'noel-photos');
 
-drop policy if exists "Owner upload noel-photos bucket" on storage.objects;
-create policy "Owner upload noel-photos bucket"
+-- Cô lập thư mục theo từng user: users/<auth.uid()>/<file>.jpg (Chủ Tổng toàn quyền)
+drop policy if exists "User upload own folder or owner" on storage.objects;
+create policy "User upload own folder or owner"
   on storage.objects
   for insert
   to authenticated
-  with check (bucket_id = 'noel-photos' and public.is_owner());
+  with check (
+    bucket_id = 'noel-photos'
+    and (
+      ((storage.foldername(name))[1] = 'users' and (storage.foldername(name))[2] = auth.uid()::text)
+      or public.is_owner()
+    )
+  );
 
-drop policy if exists "Owner update noel-photos bucket" on storage.objects;
-create policy "Owner update noel-photos bucket"
+drop policy if exists "User update own folder or owner" on storage.objects;
+create policy "User update own folder or owner"
   on storage.objects
   for update
   to authenticated
-  using (bucket_id = 'noel-photos' and public.is_owner())
-  with check (bucket_id = 'noel-photos' and public.is_owner());
+  using (
+    bucket_id = 'noel-photos'
+    and (
+      ((storage.foldername(name))[1] = 'users' and (storage.foldername(name))[2] = auth.uid()::text)
+      or public.is_owner()
+    )
+  )
+  with check (
+    bucket_id = 'noel-photos'
+    and (
+      ((storage.foldername(name))[1] = 'users' and (storage.foldername(name))[2] = auth.uid()::text)
+      or public.is_owner()
+    )
+  );
 
-drop policy if exists "Owner delete noel-photos bucket" on storage.objects;
-create policy "Owner delete noel-photos bucket"
+drop policy if exists "User delete own folder or owner" on storage.objects;
+create policy "User delete own folder or owner"
   on storage.objects
   for delete
   to authenticated
-  using (bucket_id = 'noel-photos' and public.is_owner());
+  using (
+    bucket_id = 'noel-photos'
+    and (
+      ((storage.foldername(name))[1] = 'users' and (storage.foldername(name))[2] = auth.uid()::text)
+      or public.is_owner()
+    )
+  );

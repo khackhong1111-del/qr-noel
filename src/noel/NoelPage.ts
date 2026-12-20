@@ -1,4 +1,4 @@
-import { fetchCloudPhotos } from '../cloud/supabaseClient.ts';
+import { fetchPublicGallery } from '../cloud/supabaseClient.ts';
 import type { MountedPage } from '../home/HomePage.ts';
 import { navigateTo, type NoelRouteParams } from '../router.ts';
 import { AudioController } from './AudioController.ts';
@@ -55,15 +55,19 @@ function requireChild<T extends HTMLElement>(root: ParentNode, selector: string)
 }
 
 export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): MountedPage {
+  let activeTo = params.to;
+  let activeMsg = params.msg;
+  const activeSlug = params.u;
+
   container.innerHTML = `
     <div class="noel-page theme-gold">
       <canvas class="noel-canvas" aria-label="Cây thông 3D hạt sáng và thiên hà ảnh kỷ niệm"></canvas>
 
       <!-- Entry Overlay (always triggers auto-camera + Web Audio unlock on click) -->
       <div class="noel-entry" role="dialog" aria-modal="true" aria-label="Mở hộp quà Giáng Sinh">
-        <div class="noel-entry-kicker">✦ noel.js • Warm Christmas Gift</div>
-        <h1 class="noel-entry-title">${escapeHtml(params.msg)}</h1>
-        <p class="noel-entry-sub">To: ${escapeHtml(params.to)}</p>
+        <div class="noel-entry-kicker">✦ noel.js${activeSlug ? ` • @${escapeHtml(activeSlug)}` : ' • Warm Christmas Gift'}</div>
+        <h1 class="noel-entry-title">${escapeHtml(activeMsg)}</h1>
+        <p class="noel-entry-sub">To: ${escapeHtml(activeTo)}</p>
         <button id="noel-open-gift-btn" class="noel-entry-btn" type="button">
           Chạm để mở hộp quà 🎁
         </button>
@@ -105,10 +109,10 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
 
       <!-- Right Calligraphy Greeting Overlay -->
       <aside id="noel-greeting-panel" class="noel-greeting-panel" style="opacity:0">
-        <h2 id="noel-msg-text" class="noel-greeting-title">${escapeHtml(params.msg)}</h2>
+        <h2 id="noel-msg-text" class="noel-greeting-title">${escapeHtml(activeMsg)}</h2>
         <div class="noel-greeting-divider" aria-hidden="true"></div>
         <p id="noel-to-text" class="noel-greeting-to" style="opacity:0">
-          To: ${escapeHtml(params.to)}
+          To: ${escapeHtml(activeTo)}
         </p>
       </aside>
 
@@ -133,6 +137,8 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
 
   const canvas = requireChild<HTMLCanvasElement>(container, '.noel-canvas');
   const entryEl = requireChild<HTMLDivElement>(container, '.noel-entry');
+  const entryTitle = requireChild<HTMLHeadingElement>(container, '.noel-entry-title');
+  const entrySub = requireChild<HTMLParagraphElement>(container, '.noel-entry-sub');
   const openGiftBtn = requireChild<HTMLButtonElement>(container, '#noel-open-gift-btn');
   const entryBackBtn = requireChild<HTMLButtonElement>(container, '#noel-entry-back-btn');
 
@@ -148,6 +154,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
   const codePanel = requireChild<HTMLElement>(container, '#noel-code-panel');
   const codeBody = requireChild<HTMLDivElement>(container, '#noel-code-body');
   const greetingPanel = requireChild<HTMLElement>(container, '#noel-greeting-panel');
+  const msgText = requireChild<HTMLHeadingElement>(container, '#noel-msg-text');
   const toText = requireChild<HTMLParagraphElement>(container, '#noel-to-text');
 
   const bottomDock = requireChild<HTMLElement>(container, '#noel-bottom-dock');
@@ -212,15 +219,18 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
     showToast('Chế độ tương tác: đưa tay trước camera, kéo xoay hoặc dùng nút bên dưới');
   };
 
-  const timeline = new CinematicTimeline({
-    to: params.to,
-    msg: params.msg,
-    onComplete: () => {
-      if (!disposed) {
-        enterPhase2();
-      }
-    },
-  });
+  const makeTimeline = (): CinematicTimeline =>
+    new CinematicTimeline({
+      to: activeTo,
+      msg: activeMsg,
+      onComplete: () => {
+        if (!disposed) {
+          enterPhase2();
+        }
+      },
+    });
+
+  let timeline = makeTimeline();
 
   const handTracker = new HandTracker(pipCanvas, (upd) => {
     if (disposed) return;
@@ -347,29 +357,51 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
     experience.setInteractiveMode('tree');
     experience.applyTimeline(timeline.start());
     void audio.unlockAndPlay();
-    // Always automatically start Camera when entering noel.js (graceful fallback if unavailable)
     void startCamera();
   };
 
-  // Load shared Cloud photos from Supabase first (up to 20); fall back to manifest.json -> 8 art cards
+  // Load this specific user's public gallery (?u=<slug>, or Master Owner if omitted)
   void (async () => {
     const manifest = await fetchPhotoManifest();
     if (disposed) return;
     audio.setCustomMusicUrl(manifest.music);
 
-    const cloudPhotos = await fetchCloudPhotos();
+    const gallery = await fetchPublicGallery(activeSlug);
     if (disposed) return;
-    if (cloudPhotos.length > 0) {
-      await experience.loadPhotos(cloudPhotos.map((p) => p.public_url));
+
+    if (gallery.profile) {
+      let greetingChanged = false;
+      if (!params.hasExplicitTo && gallery.profile.default_to) {
+        activeTo = gallery.profile.default_to;
+        entrySub.textContent = `To: ${activeTo}`;
+        toText.textContent = `To: ${activeTo}`;
+        greetingChanged = true;
+      }
+      if (!params.hasExplicitMsg && gallery.profile.default_msg) {
+        activeMsg = gallery.profile.default_msg;
+        entryTitle.textContent = activeMsg;
+        msgText.textContent = activeMsg;
+        greetingChanged = true;
+      }
+      if (greetingChanged && !introStarted) {
+        timeline = makeTimeline();
+      }
+    }
+
+    if (gallery.photos.length > 0) {
+      await experience.loadPhotos(gallery.photos.map((p) => p.public_url));
     } else {
       await experience.loadPhotos(manifest.photos);
     }
   })();
 
-  // Wire UI Events
   openGiftBtn.addEventListener('click', beginIntro);
-  entryBackBtn.addEventListener('click', () => navigateTo('home', { to: params.to }));
-  backBtn.addEventListener('click', () => navigateTo('home', { to: params.to }));
+  entryBackBtn.addEventListener('click', () =>
+    navigateTo('home', { u: activeSlug || undefined, to: activeTo }),
+  );
+  backBtn.addEventListener('click', () =>
+    navigateTo('home', { u: activeSlug || undefined, to: activeTo }),
+  );
   adminBtn.addEventListener('click', () => navigateTo('admin'));
 
   toggleOverlaysBtn.addEventListener('click', () => {
@@ -405,7 +437,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
       if (disposed) return;
       if (added > 0) {
         syncModeButtons();
-        showToast(`Đã xem tạm ${added} ảnh trên trình duyệt (vào Quản lý 20 ảnh để lưu chung)`);
+        showToast(`Đã xem tạm ${added} ảnh trên trình duyệt (vào Quản lý 20 ảnh để lưu riêng)`);
       } else {
         showToast('Không đọc được file ảnh vừa chọn.');
       }

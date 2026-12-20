@@ -2,9 +2,12 @@ export type RouteName = 'home' | 'noel' | 'admin';
 export type NoelTheme = 'pink' | 'gold';
 
 export interface NoelRouteParams {
+  u: string;
   to: string;
   msg: string;
   theme: NoelTheme;
+  hasExplicitTo: boolean;
+  hasExplicitMsg: boolean;
 }
 
 export interface ParsedRoute {
@@ -15,6 +18,25 @@ export interface ParsedRoute {
 export const DEFAULT_NOEL_TO = 'My Love';
 export const DEFAULT_NOEL_MSG = 'Merry Christmas';
 export const DEFAULT_NOEL_THEME: NoelTheme = 'pink';
+
+const SLUG_VALID_RE = /^[a-z0-9][a-z0-9-]{1,23}$/;
+
+export function sanitizeUserSlug(raw: string | null | undefined): string {
+  if (!raw) return '';
+  const ascii = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 24)
+    .replace(/-+$/g, '');
+  return SLUG_VALID_RE.test(ascii) ? ascii : '';
+}
 
 function getBaseUrl(): string {
   const env = (import.meta as { env?: { BASE_URL?: string } }).env;
@@ -66,13 +88,20 @@ export function parseUrlToRoute(pathname: string, search: string, hash: string):
 
   // Hash query overrides search query if both exist
   const getParam = (key: string): string | null => hashParams.get(key) ?? searchParams.get(key);
+  const rawTo = getParam('to');
+  const rawMsg = getParam('msg');
+  const hasExplicitTo = Boolean(rawTo && rawTo.trim().length > 0);
+  const hasExplicitMsg = Boolean(rawMsg && rawMsg.trim().length > 0);
 
   return {
     name,
     params: {
-      to: sanitizeText(getParam('to'), DEFAULT_NOEL_TO, 28),
-      msg: sanitizeText(getParam('msg'), DEFAULT_NOEL_MSG, 48),
+      u: sanitizeUserSlug(getParam('u')),
+      to: sanitizeText(rawTo, DEFAULT_NOEL_TO, 28),
+      msg: sanitizeText(rawMsg, DEFAULT_NOEL_MSG, 48),
       theme: normalizeTheme(getParam('theme')),
+      hasExplicitTo,
+      hasExplicitMsg,
     },
   };
 }
@@ -81,12 +110,21 @@ export function parseCurrentRoute(): ParsedRoute {
   return parseUrlToRoute(window.location.pathname, window.location.search, window.location.hash);
 }
 
+export function buildHomePath(u?: string): string {
+  const cleanU = sanitizeUserSlug(u);
+  return cleanU ? `/?u=${encodeURIComponent(cleanU)}` : '/';
+}
+
 export function buildNoelPath(params?: Partial<NoelRouteParams>): string {
   const query = new URLSearchParams();
+  const u = sanitizeUserSlug(params?.u);
   const to = params?.to?.trim().replace(/\s+/g, ' ').slice(0, 28);
   const msg = params?.msg?.trim().replace(/\s+/g, ' ').slice(0, 48);
   const theme = params?.theme;
 
+  if (u) {
+    query.set('u', u);
+  }
   if (to && to !== DEFAULT_NOEL_TO) {
     query.set('to', to);
   }
@@ -108,12 +146,7 @@ function normalizeBaseUrl(raw?: string): string {
   return withLead.endsWith('/') ? withLead : `${withLead}/`;
 }
 
-export function buildNoelAbsoluteUrl(
-  params?: Partial<NoelRouteParams>,
-  origin?: string,
-  baseUrl?: string,
-): string {
-  const path = buildNoelPath(params);
+function buildAbsoluteRouteUrl(path: string, origin?: string, baseUrl?: string): string {
   const resolvedBase = normalizeBaseUrl(baseUrl);
   const resolvedOrigin =
     origin !== undefined
@@ -132,9 +165,25 @@ export function buildNoelAbsoluteUrl(
   return `${resolvedOrigin}${path}`;
 }
 
+export function buildHomeAbsoluteUrl(u?: string, origin?: string, baseUrl?: string): string {
+  return buildAbsoluteRouteUrl(buildHomePath(u), origin, baseUrl);
+}
+
+export function buildNoelAbsoluteUrl(
+  params?: Partial<NoelRouteParams>,
+  origin?: string,
+  baseUrl?: string,
+): string {
+  return buildAbsoluteRouteUrl(buildNoelPath(params), origin, baseUrl);
+}
+
 export function navigateTo(route: RouteName, params?: Partial<NoelRouteParams>): void {
   const targetPath =
-    route === 'noel' ? buildNoelPath(params) : route === 'admin' ? '/admin' : '/';
+    route === 'noel'
+      ? buildNoelPath(params)
+      : route === 'admin'
+        ? '/admin'
+        : buildHomePath(params?.u);
   const base = getBaseUrl();
 
   if (window.location.protocol === 'file:' || base !== '/') {

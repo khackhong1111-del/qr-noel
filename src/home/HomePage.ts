@@ -1,5 +1,11 @@
+import { fetchPublicGallery } from '../cloud/supabaseClient.ts';
 import { generateQrMatrix } from '../qr/qrGenerator.ts';
-import { buildNoelAbsoluteUrl, DEFAULT_NOEL_TO, navigateTo } from '../router.ts';
+import {
+  buildNoelAbsoluteUrl,
+  DEFAULT_NOEL_TO,
+  navigateTo,
+  type NoelRouteParams,
+} from '../router.ts';
 import { SEASON_CONFIGS, SEASON_ORDER, type SeasonId } from '../seasons/seasonConfigs.ts';
 import { VoxelTreeScene } from '../scene/VoxelTreeScene.ts';
 
@@ -21,9 +27,12 @@ export interface MountedPage {
   dispose(): void;
 }
 
-export function mountHomePage(container: HTMLElement, initialRecipient = ''): MountedPage {
+export function mountHomePage(container: HTMLElement, routeParams: NoelRouteParams): MountedPage {
+  const activeSlug = routeParams.u;
   const cleanInitial =
-    initialRecipient && initialRecipient !== DEFAULT_NOEL_TO ? initialRecipient.slice(0, 28) : '';
+    routeParams.hasExplicitTo && routeParams.to !== DEFAULT_NOEL_TO
+      ? routeParams.to.slice(0, 28)
+      : '';
 
   container.innerHTML = `
     <div id="app">
@@ -131,10 +140,13 @@ export function mountHomePage(container: HTMLElement, initialRecipient = ''): Mo
   let debounceTimer: number | null = null;
   let disposed = false;
 
-  const initialQrUrl = buildNoelAbsoluteUrl(
-    currentRecipient ? { to: currentRecipient } : undefined,
-  );
-  const initialQr = generateQrMatrix(initialQrUrl);
+  const buildCurrentQrUrl = (): string =>
+    buildNoelAbsoluteUrl({
+      u: activeSlug || undefined,
+      to: currentRecipient || undefined,
+    });
+
+  const initialQr = generateQrMatrix(buildCurrentQrUrl());
   const scene = new VoxelTreeScene(canvas, initialQr, activeSeason, {
     onStateChange: () => {
       syncUiState();
@@ -176,10 +188,11 @@ export function mountHomePage(container: HTMLElement, initialRecipient = ''): Mo
 
     toggleViewBtn.textContent = state.viewMode === 'qr' ? 'Xem Cây 3D' : 'Xem QR';
 
+    const userBadge = activeSlug ? ` • Bộ ảnh @${activeSlug}` : '';
     if (state.viewMode === 'qr' || state.qrRevealFactor > 0.35) {
-      statusCaption.textContent = `Mã QR Mùa ${cfg.label} • Quét mở trang quà tặng /noel`;
+      statusCaption.textContent = `Mã QR Mùa ${cfg.label}${userBadge} • Quét mở trang quà tặng /noel`;
     } else {
-      statusCaption.textContent = `${cfg.speciesName} • Tự động chuyển mùa 5s • Chạm cây để quét QR`;
+      statusCaption.textContent = `${cfg.speciesName}${userBadge} • Tự động chuyển mùa 5s • Chạm cây để quét QR`;
     }
   }
 
@@ -190,6 +203,16 @@ export function mountHomePage(container: HTMLElement, initialRecipient = ''): Mo
       if (!bar) continue;
       bar.style.transform = `scaleX(${season === activeSeason ? progress : 0})`;
     }
+  }
+
+  // If viewing a specific user's QR tree, reflect their default recipient in placeholder
+  if (activeSlug && !currentRecipient) {
+    void fetchPublicGallery(activeSlug).then((gallery) => {
+      if (disposed || !gallery.profile) return;
+      if (gallery.profile.default_to) {
+        recipientInput.placeholder = `Tên người nhận (vd: ${gallery.profile.default_to})`;
+      }
+    });
   }
 
   for (const btn of seasonButtons) {
@@ -209,15 +232,15 @@ export function mountHomePage(container: HTMLElement, initialRecipient = ''): Mo
     debounceTimer = window.setTimeout(() => {
       debounceTimer = null;
       if (disposed) return;
-      const nextUrl = buildNoelAbsoluteUrl(
-        currentRecipient ? { to: currentRecipient } : undefined,
-      );
-      scene.updateQr(generateQrMatrix(nextUrl));
+      scene.updateQr(generateQrMatrix(buildCurrentQrUrl()));
     }, 220);
   });
 
   openNoelBtn.addEventListener('click', () => {
-    navigateTo('noel', { to: currentRecipient || DEFAULT_NOEL_TO });
+    navigateTo('noel', {
+      u: activeSlug || undefined,
+      to: currentRecipient || undefined,
+    });
   });
 
   openAdminBtn.addEventListener('click', () => {

@@ -1,17 +1,28 @@
 import {
+  createMyProfile,
   deleteCloudPhoto,
-  fetchCloudPhotos,
-  getCurrentOwnerSession,
+  fetchAllUsersForOwner,
+  fetchMyPhotos,
+  fetchPhotosByOwnerId,
+  getCurrentUserSession,
   isCloudConfigured,
-  MAX_CLOUD_PHOTOS,
-  signInOwner,
-  signOutOwner,
-  uploadCloudPhoto,
+  MAX_PHOTOS_PER_USER,
+  setUserActiveStatus,
+  signInUser,
+  signOutUser,
+  updateMyProfile,
+  uploadMyPhoto,
   type CloudPhoto,
-  type OwnerSessionState,
+  type OwnerUserSummary,
+  type UserSessionState,
 } from '../cloud/supabaseClient.ts';
 import type { MountedPage } from '../home/HomePage.ts';
-import { navigateTo } from '../router.ts';
+import {
+  buildHomeAbsoluteUrl,
+  buildNoelAbsoluteUrl,
+  navigateTo,
+  sanitizeUserSlug,
+} from '../router.ts';
 
 function escapeHtml(raw: string): string {
   return raw
@@ -21,15 +32,24 @@ function escapeHtml(raw: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function suggestSlugFromEmail(email: string | null): string {
+  if (!email) return 'ban-noel';
+  const prefix = email.split('@')[0] || 'ban-noel';
+  return sanitizeUserSlug(prefix) || 'ban-noel';
+}
+
 export function mountAdminPage(container: HTMLElement): MountedPage {
   let disposed = false;
   let busy = false;
-  let photos: CloudPhoto[] = [];
-  let session: OwnerSessionState = {
+  let myPhotos: CloudPhoto[] = [];
+  let allUsers: OwnerUserSummary[] = [];
+  let moderatingUser: OwnerUserSummary | null = null;
+  let moderatingPhotos: CloudPhoto[] = [];
+  let session: UserSessionState = {
     signedIn: false,
     email: null,
     userId: null,
-    isOwner: false,
+    profile: null,
   };
   let statusMsg = '';
   let statusIsError = false;
@@ -44,27 +64,65 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
     }
   };
 
-  const renderTopbar = (): string => `
-    <header class="admin-topbar">
-      <div class="admin-nav-group">
-        <button id="admin-home-btn" class="admin-btn" type="button">← Về Cây QR 4 Mùa</button>
-        <button id="admin-noel-btn" class="admin-btn admin-btn-gold" type="button">🎄 Xem /noel</button>
-      </div>
-      ${
-        session.signedIn
-          ? `<button id="admin-logout-btn" class="admin-btn" type="button">Đăng xuất</button>`
-          : ''
+  const copyText = (text: string, label: string): void => {
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).then(
+        () => setStatus(`Đã sao chép ${label}!`),
+        () => setStatus(`Copy thủ công link: ${text}`),
+      );
+    } else {
+      setStatus(`Copy thủ công link: ${text}`);
+    }
+  };
+
+  const refreshOwnerUsers = async (): Promise<void> => {
+    if (session.profile?.role !== 'owner') return;
+    try {
+      allUsers = await fetchAllUsersForOwner();
+      if (moderatingUser) {
+        moderatingUser =
+          allUsers.find((u) => u.profile.user_id === moderatingUser?.profile.user_id) ?? null;
       }
-    </header>
-  `;
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : 'Không tải được danh sách người dùng.', true);
+    }
+  };
+
+  const renderTopbar = (): string => {
+    const slug = session.profile?.slug;
+    return `
+      <header class="admin-topbar">
+        <div class="admin-nav-group">
+          <button id="admin-home-btn" class="admin-btn" type="button">← Về Cây QR</button>
+          <button id="admin-noel-btn" class="admin-btn admin-btn-gold" type="button">
+            🎄 Xem /noel${slug ? ` (@${escapeHtml(slug)})` : ''}
+          </button>
+        </div>
+        ${
+          session.signedIn
+            ? `<button id="admin-logout-btn" class="admin-btn" type="button">Đăng xuất</button>`
+            : ''
+        }
+      </header>
+    `;
+  };
 
   const bindTopbar = (): void => {
-    container.querySelector('#admin-home-btn')?.addEventListener('click', () => navigateTo('home'));
-    container.querySelector('#admin-noel-btn')?.addEventListener('click', () => navigateTo('noel'));
+    const slug = session.profile?.slug;
+    container
+      .querySelector('#admin-home-btn')
+      ?.addEventListener('click', () => navigateTo('home', slug ? { u: slug } : undefined));
+    container
+      .querySelector('#admin-noel-btn')
+      ?.addEventListener('click', () => navigateTo('noel', slug ? { u: slug } : undefined));
     container.querySelector('#admin-logout-btn')?.addEventListener('click', () => {
-      void signOutOwner().then(() => {
+      void signOutUser().then(() => {
         if (disposed) return;
-        session = { signedIn: false, email: null, userId: null, isOwner: false };
+        session = { signedIn: false, email: null, userId: null, profile: null };
+        myPhotos = [];
+        allUsers = [];
+        moderatingUser = null;
+        moderatingPhotos = [];
         setStatus('Đã đăng xuất.');
         render();
       });
@@ -72,16 +130,17 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
   };
 
   const handleBatchUpload = async (fileList: FileList | File[]): Promise<void> => {
-    if (busy || !session.isOwner) return;
+    if (busy || !session.profile || !session.profile.is_active) return;
     const images = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
     if (images.length === 0) {
       setStatus('Vui lòng chọn file ảnh (JPG, PNG, WebP).', true);
       return;
     }
 
-    const remaining = Math.max(0, MAX_CLOUD_PHOTOS - photos.length);
+    const maxLimit = session.profile.max_photos || MAX_PHOTOS_PER_USER;
+    const remaining = Math.max(0, maxLimit - myPhotos.length);
     if (remaining === 0) {
-      setStatus(`Đã đủ ${MAX_CLOUD_PHOTOS}/${MAX_CLOUD_PHOTOS} ảnh. Hãy xóa bớt trước khi tải thêm.`, true);
+      setStatus(`Đã đủ ${maxLimit}/${maxLimit} ảnh. Xóa bớt ảnh cũ trước khi tải thêm.`, true);
       return;
     }
 
@@ -98,12 +157,13 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
       if (disposed) return;
       setStatus(`Đang nén & tải ảnh ${i + 1}/${batch.length}...`);
       try {
-        const created = await uploadCloudPhoto(batch[i], baseCaption);
-        photos.push(created);
+        const created = await uploadMyPhoto(batch[i], baseCaption);
+        myPhotos.push(created);
         uploadedCount += 1;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Lỗi tải ảnh.';
         busy = false;
+        await refreshOwnerUsers();
         setStatus(`Đã tải ${uploadedCount}/${batch.length} ảnh — lỗi: ${msg}`, true);
         render();
         return;
@@ -111,10 +171,101 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
     }
 
     busy = false;
-    const extraNote = skipped > 0 ? ` (bỏ qua ${skipped} ảnh vì chạm trần 20 ảnh)` : '';
-    setStatus(`Đã tải lên thành công ${uploadedCount} ảnh${extraNote}!`);
-    if (captionInput) captionInput.value = '';
+    await refreshOwnerUsers();
+    const extraNote = skipped > 0 ? ` (bỏ qua ${skipped} ảnh vì chạm trần ${maxLimit})` : '';
+    setStatus(`Đã tải thành công ${uploadedCount} ảnh${extraNote}!`);
     render();
+  };
+
+  const renderPhotoGrid = (photos: CloudPhoto[], attrName: string): string => {
+    if (photos.length === 0) {
+      return `<div class="admin-empty">Chưa có ảnh nào trong bộ này.</div>`;
+    }
+    return `<div class="admin-grid">${photos
+      .map(
+        (p, idx) => `
+        <article class="admin-photo-tile">
+          <div class="admin-photo-thumb">
+            <img src="${escapeHtml(p.public_url)}" alt="${escapeHtml(p.caption || `Ảnh ${idx + 1}`)}" loading="lazy" />
+            <span class="admin-photo-index">#${idx + 1}</span>
+          </div>
+          <div class="admin-photo-caption" title="${escapeHtml(p.caption)}">
+            ${escapeHtml(p.caption || 'Kỷ niệm Giáng Sinh')}
+          </div>
+          <button class="admin-btn admin-btn-danger admin-btn-sm" type="button" ${attrName}="${escapeHtml(p.id)}" ${busy ? 'disabled' : ''}>
+            Xóa ảnh
+          </button>
+        </article>
+      `,
+      )
+      .join('')}</div>`;
+  };
+
+  const renderOwnerSection = (): string => {
+    if (session.profile?.role !== 'owner') return '';
+
+    const rows = allUsers
+      .map((u) => {
+        const isSelf = u.profile.user_id === session.userId;
+        const roleBadge =
+          u.profile.role === 'owner'
+            ? `<span class="admin-role-badge owner">Chủ tổng</span>`
+            : `<span class="admin-role-badge">Thành viên</span>`;
+        const lockBadge = u.profile.is_active
+          ? ''
+          : `<span class="admin-role-badge locked">Đã khóa</span>`;
+        return `
+          <div class="admin-user-row${u.profile.is_active ? '' : ' inactive'}">
+            <div class="admin-user-meta">
+              <strong>@${escapeHtml(u.profile.slug)}</strong>
+              <span>${escapeHtml(u.profile.display_name || '')}</span>
+              ${roleBadge}${lockBadge}
+              <span class="admin-quota" style="padding:3px 10px; font-size:11.5px">${u.photoCount}/${u.profile.max_photos} ảnh</span>
+            </div>
+            <div class="admin-link-actions">
+              <button class="admin-btn admin-btn-sm" type="button" data-owner-qr="${escapeHtml(u.profile.slug)}">QR 4 mùa</button>
+              <button class="admin-btn admin-btn-sm" type="button" data-owner-noel="${escapeHtml(u.profile.slug)}">Mở /noel</button>
+              <button class="admin-btn admin-btn-sm admin-btn-gold" type="button" data-owner-mod="${escapeHtml(u.profile.user_id)}">Xem &amp; duyệt ảnh</button>
+              ${
+                isSelf
+                  ? ''
+                  : `<button class="admin-btn admin-btn-sm ${u.profile.is_active ? 'admin-btn-danger' : ''}" type="button" data-owner-toggle="${escapeHtml(u.profile.user_id)}" ${busy ? 'disabled' : ''}>${u.profile.is_active ? 'Khóa' : 'Mở khóa'}</button>`
+              }
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const modHtml = moderatingUser
+      ? `
+        <div class="admin-mod-box">
+          <div class="admin-header-row" style="margin-bottom:8px">
+            <h3 class="admin-title" style="font-size:17px; margin:0">
+              Duyệt ảnh của @${escapeHtml(moderatingUser.profile.slug)} (${moderatingPhotos.length}/${moderatingUser.profile.max_photos})
+            </h3>
+            <button id="admin-mod-close-btn" class="admin-btn admin-btn-sm" type="button">Đóng</button>
+          </div>
+          ${renderPhotoGrid(moderatingPhotos, 'data-mod-delete-id')}
+        </div>
+      `
+      : '';
+
+    return `
+      <section class="admin-card">
+        <div class="admin-header-row" style="margin-bottom:6px">
+          <div>
+            <h2 class="admin-title" style="font-size:20px">👑 Bảng Quản Trị Chủ Tổng (${allUsers.length} tài khoản)</h2>
+            <p class="admin-subtitle" style="margin-bottom:0">
+              Theo dõi toàn bộ thành viên, mở mã QR riêng từng người, duyệt ảnh hoặc khóa/mở khóa tài khoản.
+            </p>
+          </div>
+          <button id="admin-refresh-users-btn" class="admin-btn admin-btn-sm" type="button">↻ Làm mới</button>
+        </div>
+        <div class="admin-users-list">${rows || `<div class="admin-empty">Chưa có thành viên nào tạo @slug.</div>`}</div>
+        ${modHtml}
+      </section>
+    `;
   };
 
   const render = (): void => {
@@ -126,7 +277,7 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
           <div class="admin-shell">
             ${renderTopbar()}
             <section class="admin-card">
-              <h1 class="admin-title">🔐 Quản lý 20 ảnh Giáng Sinh (Supabase Free)</h1>
+              <h1 class="admin-title">🔐 Hệ thống đa người dùng (5–10 tài khoản • 20 ảnh/người)</h1>
               <p class="admin-subtitle">
                 Chưa phát hiện biến môi trường <code>VITE_SUPABASE_URL</code> và <code>VITE_SUPABASE_ANON_KEY</code>.
                 Hiện tại trang <code>/noel</code> vẫn chạy bình thường với 8 ảnh minh họa Giáng Sinh.
@@ -134,8 +285,9 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
               <ol class="admin-steps">
                 <li>Tạo 1 dự án miễn phí tại <code>https://supabase.com</code> (region Singapore).</li>
                 <li>Mở <strong>SQL Editor</strong>, dán toàn bộ file <code>supabase/schema.sql</code> rồi bấm <strong>Run</strong>.</li>
-                <li>Tắt tự đăng ký công khai và tạo duy nhất <strong>1 tài khoản chủ</strong> trong <strong>Authentication → Users</strong>, rồi chạy lệnh <code>INSERT INTO public.app_owner</code> trong schema.</li>
-                <li>Thêm <code>VITE_SUPABASE_URL</code> &amp; <code>VITE_SUPABASE_ANON_KEY</code> vào file <code>.env.local</code> (chạy máy nhà) và vào <strong>GitHub Secrets</strong> (chạy 24/7 trên GitHub Pages).</li>
+                <li>Tắt tự đăng ký công khai và tạo <strong>1 tài khoản Chủ Tổng + 5–10 tài khoản thành viên</strong> trong <strong>Authentication → Users</strong>.</li>
+                <li>Chạy lệnh <code>INSERT INTO public.user_profiles ... 'owner'</code> (ghi sẵn trong <code>schema.sql</code>) cho email Chủ Tổng.</li>
+                <li>Gắn <code>VITE_SUPABASE_URL</code> &amp; <code>VITE_SUPABASE_ANON_KEY</code> vào GitHub Secrets rồi chạy lại deploy!</li>
               </ol>
             </section>
           </div>
@@ -151,21 +303,21 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
           <div class="admin-shell">
             ${renderTopbar()}
             <section class="admin-card">
-              <h1 class="admin-title">🔐 Đăng nhập tài khoản chủ</h1>
+              <h1 class="admin-title">🔐 Đăng nhập tài khoản</h1>
               <p class="admin-subtitle">
-                Chỉ duy nhất 1 tài khoản chủ sở hữu được phép thêm hoặc xóa tối đa ${MAX_CLOUD_PHOTOS} ảnh kỷ niệm hiển thị chung trên trang <code>/noel</code>.
+                Mỗi người dùng có 1 mã <strong>QR 4 mùa riêng</strong>, 1 link <code>/noel</code> riêng và kho tối đa <strong>${MAX_PHOTOS_PER_USER} ảnh</strong> riêng biệt. Hiệu ứng 3D và Camera tay giống nhau trên mọi thiết bị.
               </p>
               <form id="admin-login-form" class="admin-form">
                 <label class="admin-field">
-                  <span>Email chủ sở hữu</span>
-                  <input id="admin-email" class="admin-input" type="email" required autocomplete="username" placeholder="owner@example.com" />
+                  <span>Email</span>
+                  <input id="admin-email" class="admin-input" type="email" required autocomplete="username" placeholder="ten@email.com" />
                 </label>
                 <label class="admin-field">
                   <span>Mật khẩu</span>
                   <input id="admin-password" class="admin-input" type="password" required autocomplete="current-password" placeholder="••••••••" />
                 </label>
                 <button class="admin-btn admin-btn-gold" type="submit" ${busy ? 'disabled' : ''}>
-                  ${busy ? 'Đang đăng nhập...' : 'Đăng nhập tài khoản chủ'}
+                  ${busy ? 'Đang đăng nhập...' : 'Đăng nhập'}
                 </button>
                 <div id="admin-status" class="admin-status${statusIsError ? ' error' : ''}">${escapeHtml(statusMsg)}</div>
               </form>
@@ -174,16 +326,14 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
         </div>
       `;
       bindTopbar();
-
-      const form = container.querySelector<HTMLFormElement>('#admin-login-form');
-      form?.addEventListener('submit', (e) => {
+      container.querySelector<HTMLFormElement>('#admin-login-form')?.addEventListener('submit', (e) => {
         e.preventDefault();
         if (busy) return;
         const email = container.querySelector<HTMLInputElement>('#admin-email')?.value ?? '';
         const password = container.querySelector<HTMLInputElement>('#admin-password')?.value ?? '';
         busy = true;
         setStatus('Đang xác thực...');
-        void signInOwner(email, password).then(async (res) => {
+        void signInUser(email, password).then(async (res) => {
           if (disposed) return;
           if (!res.ok) {
             busy = false;
@@ -191,17 +341,13 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
             render();
             return;
           }
-          session = {
-            signedIn: true,
-            email: res.email,
-            userId: null,
-            isOwner: res.isOwner,
-          };
-          if (res.isOwner) {
-            photos = await fetchCloudPhotos();
-            setStatus(`Xin chào ${res.email}!`);
+          session = res.state;
+          if (session.profile && session.userId) {
+            myPhotos = await fetchMyPhotos(session.userId);
+            await refreshOwnerUsers();
+            setStatus(`Xin chào @${session.profile.slug}!`);
           } else {
-            setStatus('Tài khoản này chưa được cấp quyền chủ sở hữu trong bảng app_owner.', true);
+            setStatus('Hãy chọn mã @slug riêng để tạo link QR & kho 20 ảnh của bạn.');
           }
           busy = false;
           render();
@@ -210,71 +356,174 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
       return;
     }
 
-    if (!session.isOwner) {
+    if (!session.profile) {
+      const suggested = suggestSlugFromEmail(session.email);
       container.innerHTML = `
         <div class="admin-page">
           <div class="admin-shell">
             ${renderTopbar()}
             <section class="admin-card">
-              <h1 class="admin-title">⛔ Không có quyền quản trị</h1>
+              <h1 class="admin-title">✨ Khởi tạo mã QR &amp; kho 20 ảnh riêng</h1>
               <p class="admin-subtitle">
-                Tài khoản <strong>${escapeHtml(session.email ?? '')}</strong> đã đăng nhập nhưng không phải chủ sở hữu duy nhất được đăng ký trong <code>public.app_owner</code>.
+                Tài khoản <strong>${escapeHtml(session.email ?? '')}</strong> đăng nhập lần đầu. Chọn một mã định danh <code>@slug</code> duy nhất (ví dụ: <code>lan-anh</code>, <code>minh</code>) để tạo mã QR 4 mùa riêng cho bạn.
               </p>
-              <button id="admin-switch-btn" class="admin-btn admin-btn-gold" type="button">Đăng xuất &amp; đổi tài khoản</button>
+              <form id="admin-onboard-form" class="admin-form">
+                <label class="admin-field">
+                  <span>Mã @slug riêng (chữ thường không dấu, số, dấu -)</span>
+                  <input id="onb-slug" class="admin-input" type="text" required maxlength="24" value="${escapeHtml(suggested)}" placeholder="lan-anh" />
+                </label>
+                <label class="admin-field">
+                  <span>Tên hiển thị</span>
+                  <input id="onb-name" class="admin-input" type="text" maxlength="40" placeholder="Ví dụ: Lan Anh" />
+                </label>
+                <label class="admin-field">
+                  <span>Người nhận mặc định (To:)</span>
+                  <input id="onb-to" class="admin-input" type="text" maxlength="28" value="My Love" />
+                </label>
+                <label class="admin-field">
+                  <span>Lời chúc mặc định</span>
+                  <input id="onb-msg" class="admin-input" type="text" maxlength="48" value="Merry Christmas" />
+                </label>
+                <button class="admin-btn admin-btn-gold" type="submit" ${busy ? 'disabled' : ''}>
+                  ${busy ? 'Đang khởi tạo...' : 'Tạo không gian riêng của tôi'}
+                </button>
+                <div id="admin-status" class="admin-status${statusIsError ? ' error' : ''}">${escapeHtml(statusMsg)}</div>
+              </form>
             </section>
           </div>
         </div>
       `;
       bindTopbar();
-      container.querySelector('#admin-switch-btn')?.addEventListener('click', () => {
-        void signOutOwner().then(() => {
-          if (disposed) return;
-          session = { signedIn: false, email: null, userId: null, isOwner: false };
-          setStatus('');
-          render();
-        });
+      container.querySelector<HTMLFormElement>('#admin-onboard-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (busy) return;
+        const slugRaw = container.querySelector<HTMLInputElement>('#onb-slug')?.value ?? '';
+        const name = container.querySelector<HTMLInputElement>('#onb-name')?.value ?? '';
+        const defaultTo = container.querySelector<HTMLInputElement>('#onb-to')?.value ?? 'My Love';
+        const defaultMsg = container.querySelector<HTMLInputElement>('#onb-msg')?.value ?? 'Merry Christmas';
+        busy = true;
+        setStatus('Đang tạo mã @slug riêng...');
+        void createMyProfile({
+          slug: slugRaw,
+          display_name: name,
+          default_to: defaultTo,
+          default_msg: defaultMsg,
+        })
+          .then(async (prof) => {
+            if (disposed) return;
+            session.profile = prof;
+            myPhotos = [];
+            busy = false;
+            setStatus(`Đã tạo không gian @${prof.slug}!`);
+            render();
+          })
+          .catch((err) => {
+            if (disposed) return;
+            busy = false;
+            setStatus(err instanceof Error ? err.message : 'Không tạo được hồ sơ.', true);
+            render();
+          });
       });
       return;
     }
 
-    const isFull = photos.length >= MAX_CLOUD_PHOTOS;
-    const gridHtml =
-      photos.length === 0
-        ? `<div class="admin-empty">Chưa có ảnh nào trên Cloud. Tải tối đa ${MAX_CLOUD_PHOTOS} ảnh để tất cả thiết bị xem chung trên <code>/noel</code>!</div>`
-        : `<div class="admin-grid">${photos
-            .map(
-              (p, idx) => `
-              <article class="admin-photo-tile">
-                <div class="admin-photo-thumb">
-                  <img src="${escapeHtml(p.public_url)}" alt="${escapeHtml(p.caption || `Ảnh ${idx + 1}`)}" loading="lazy" />
-                  <span class="admin-photo-index">#${idx + 1}</span>
-                </div>
-                <div class="admin-photo-caption" title="${escapeHtml(p.caption)}">
-                  ${escapeHtml(p.caption || 'Kỷ niệm Giáng Sinh')}
-                </div>
-                <button class="admin-btn admin-btn-danger" type="button" data-delete-id="${escapeHtml(p.id)}" ${busy ? 'disabled' : ''}>
-                  Xóa ảnh
-                </button>
-              </article>
-            `,
-            )
-            .join('')}</div>`;
+    const prof = session.profile;
+    if (!prof.is_active) {
+      container.innerHTML = `
+        <div class="admin-page">
+          <div class="admin-shell">
+            ${renderTopbar()}
+            <section class="admin-card">
+              <h1 class="admin-title">⛔ Tài khoản đang tạm khóa</h1>
+              <p class="admin-subtitle">
+                Tài khoản <strong>@${escapeHtml(prof.slug)}</strong> hiện đang bị Chủ Tổng tạm khóa. Liên hệ chủ server để mở lại.
+              </p>
+            </section>
+          </div>
+        </div>
+      `;
+      bindTopbar();
+      return;
+    }
+
+    const maxLimit = prof.max_photos || MAX_PHOTOS_PER_USER;
+    const isFull = myPhotos.length >= maxLimit;
+    const qrHomeUrl = buildHomeAbsoluteUrl(prof.slug);
+    const noelUrl = buildNoelAbsoluteUrl({ u: prof.slug });
 
     container.innerHTML = `
       <div class="admin-page">
         <div class="admin-shell">
           ${renderTopbar()}
+
+          <!-- Personal Unique QR & Share Card -->
           <section class="admin-card">
-            <div class="admin-header-row">
+            <div class="admin-header-row" style="margin-bottom:12px">
               <div>
-                <h1 class="admin-title">📸 Kho ảnh Giáng Sinh dùng chung</h1>
+                <h1 class="admin-title">🎄 Không gian của @${escapeHtml(prof.slug)}</h1>
                 <p class="admin-subtitle" style="margin-bottom:0">
-                  Chủ sở hữu: <strong>${escapeHtml(session.email ?? '')}</strong> • Tự động đồng bộ tới mọi máy mở <code>/noel</code>.
+                  ${escapeHtml(session.email ?? '')} •
+                  <strong>${prof.role === 'owner' ? 'Chủ tổng' : 'Thành viên'}</strong> •
+                  Hiệu ứng &amp; Camera tay đồng nhất, mã QR &amp; bộ ảnh hoàn toàn riêng.
                 </p>
               </div>
               <span class="admin-quota${isFull ? ' full' : ''}">
-                ${photos.length} / ${MAX_CLOUD_PHOTOS} ảnh
+                ${myPhotos.length} / ${maxLimit} ảnh
               </span>
+            </div>
+
+            <div class="admin-links-grid">
+              <div class="admin-link-box">
+                <span class="admin-link-label">🌳 Link Cây QR 4 Mùa riêng của bạn</span>
+                <div class="admin-link-url">${escapeHtml(qrHomeUrl)}</div>
+                <div class="admin-link-actions">
+                  <button id="copy-qr-btn" class="admin-btn admin-btn-sm" type="button">📋 Copy link Cây QR</button>
+                  <button id="open-qr-btn" class="admin-btn admin-btn-sm admin-btn-gold" type="button">Mở Cây QR</button>
+                </div>
+              </div>
+              <div class="admin-link-box">
+                <span class="admin-link-label">🎁 Link đích noel.js riêng của bạn</span>
+                <div class="admin-link-url">${escapeHtml(noelUrl)}</div>
+                <div class="admin-link-actions">
+                  <button id="copy-noel-btn" class="admin-btn admin-btn-sm" type="button">📋 Copy link /noel</button>
+                  <button id="open-noel-btn" class="admin-btn admin-btn-sm admin-btn-gold" type="button">Mở /noel</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Personal Profile Settings -->
+          <section class="admin-card">
+            <h2 class="admin-title" style="font-size:19px">⚙️ Cài đặt cá nhân hóa</h2>
+            <form id="admin-profile-form">
+              <div class="admin-profile-grid">
+                <label class="admin-field">
+                  <span>Mã @slug</span>
+                  <input id="prof-slug" class="admin-input" type="text" required maxlength="24" value="${escapeHtml(prof.slug)}" />
+                </label>
+                <label class="admin-field">
+                  <span>Tên hiển thị</span>
+                  <input id="prof-name" class="admin-input" type="text" maxlength="40" value="${escapeHtml(prof.display_name)}" />
+                </label>
+                <label class="admin-field">
+                  <span>Người nhận mặc định (To:)</span>
+                  <input id="prof-to" class="admin-input" type="text" maxlength="28" value="${escapeHtml(prof.default_to)}" />
+                </label>
+                <label class="admin-field">
+                  <span>Lời chúc mặc định</span>
+                  <input id="prof-msg" class="admin-input" type="text" maxlength="48" value="${escapeHtml(prof.default_msg)}" />
+                </label>
+              </div>
+              <button class="admin-btn admin-btn-gold admin-btn-sm" type="submit" ${busy ? 'disabled' : ''}>
+                💾 Lưu cài đặt
+              </button>
+            </form>
+          </section>
+
+          <!-- Personal 20-Photo Gallery -->
+          <section class="admin-card">
+            <div class="admin-header-row" style="margin-bottom:10px">
+              <h2 class="admin-title" style="font-size:19px; margin:0">📸 Bộ ảnh của tôi (${myPhotos.length}/${maxLimit})</h2>
             </div>
 
             <div class="admin-upload-row">
@@ -288,7 +537,7 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
                 ${isFull || busy ? 'disabled' : ''}
               />
               <button id="admin-pick-btn" class="admin-btn admin-btn-gold" type="button" ${isFull || busy ? 'disabled' : ''}>
-                ${isFull ? 'Đã đủ 20/20 ảnh' : '＋ Tải ảnh lên'}
+                ${isFull ? `Đã đủ ${maxLimit}/${maxLimit} ảnh` : '＋ Tải ảnh lên'}
               </button>
               <input id="admin-file-input" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden />
             </div>
@@ -296,8 +545,8 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
             <div id="admin-dropzone" class="admin-dropzone${isFull || busy ? ' disabled' : ''}">
               ${
                 isFull
-                  ? `Đã đạt trần tối đa ${MAX_CLOUD_PHOTOS} ảnh. Xóa bớt ảnh cũ bên dưới để tải ảnh mới.`
-                  : `Kéo thả ảnh vào đây hoặc bấm "＋ Tải ảnh lên" (còn ${MAX_CLOUD_PHOTOS - photos.length} chỗ trống • tự nén vuông 900×900 JPG)`
+                  ? `Đã đạt trần tối đa ${maxLimit} ảnh của riêng bạn. Xóa bớt ảnh cũ để tải ảnh mới.`
+                  : `Kéo thả ảnh vào đây hoặc bấm "＋ Tải ảnh lên" (còn ${maxLimit - myPhotos.length} chỗ trống • tự nén vuông 900×900 JPG)`
               }
             </div>
 
@@ -305,12 +554,51 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
               ${escapeHtml(statusMsg)}
             </div>
 
-            ${gridHtml}
+            ${renderPhotoGrid(myPhotos, 'data-delete-id')}
           </section>
+
+          ${renderOwnerSection()}
         </div>
       </div>
     `;
     bindTopbar();
+
+    container.querySelector('#copy-qr-btn')?.addEventListener('click', () => copyText(qrHomeUrl, 'link Cây QR'));
+    container.querySelector('#open-qr-btn')?.addEventListener('click', () => navigateTo('home', { u: prof.slug }));
+    container.querySelector('#copy-noel-btn')?.addEventListener('click', () => copyText(noelUrl, 'link /noel'));
+    container.querySelector('#open-noel-btn')?.addEventListener('click', () => navigateTo('noel', { u: prof.slug }));
+
+    container.querySelector<HTMLFormElement>('#admin-profile-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (busy) return;
+      const slugVal = container.querySelector<HTMLInputElement>('#prof-slug')?.value ?? '';
+      const nameVal = container.querySelector<HTMLInputElement>('#prof-name')?.value ?? '';
+      const toVal = container.querySelector<HTMLInputElement>('#prof-to')?.value ?? 'My Love';
+      const msgVal = container.querySelector<HTMLInputElement>('#prof-msg')?.value ?? 'Merry Christmas';
+      busy = true;
+      setStatus('Đang lưu cài đặt...');
+      void updateMyProfile({
+        slug: slugVal,
+        display_name: nameVal,
+        default_to: toVal,
+        default_msg: msgVal,
+      })
+        .then(async (updated) => {
+          if (disposed) return;
+          session.profile = updated;
+          if (session.userId) myPhotos = await fetchMyPhotos(session.userId);
+          await refreshOwnerUsers();
+          busy = false;
+          setStatus(`Đã lưu! Mã QR mới trỏ tới @${updated.slug}.`);
+          render();
+        })
+        .catch((err) => {
+          if (disposed) return;
+          busy = false;
+          setStatus(err instanceof Error ? err.message : 'Lưu cài đặt thất bại.', true);
+          render();
+        });
+    });
 
     const pickBtn = container.querySelector<HTMLButtonElement>('#admin-pick-btn');
     const fileInput = container.querySelector<HTMLInputElement>('#admin-file-input');
@@ -319,23 +607,19 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
     pickBtn?.addEventListener('click', () => {
       if (!isFull && !busy) fileInput?.click();
     });
-
     fileInput?.addEventListener('change', () => {
       if (fileInput.files && fileInput.files.length > 0) {
         void handleBatchUpload(fileInput.files);
       }
       fileInput.value = '';
     });
-
     if (dropzone && !isFull && !busy) {
       dropzone.addEventListener('click', () => fileInput?.click());
       dropzone.addEventListener('dragover', (e) => {
         e.preventDefault();
         dropzone.classList.add('dragover');
       });
-      dropzone.addEventListener('dragleave', () => {
-        dropzone.classList.remove('dragover');
-      });
+      dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
       dropzone.addEventListener('drop', (e) => {
         e.preventDefault();
         dropzone.classList.remove('dragover');
@@ -347,18 +631,18 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
 
     container.querySelectorAll<HTMLButtonElement>('button[data-delete-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const id = btn.dataset.deleteId;
-        const target = photos.find((p) => p.id === id);
+        const target = myPhotos.find((p) => p.id === btn.dataset.deleteId);
         if (!target || busy) return;
-        if (!window.confirm('Xóa ảnh này khỏi kho dùng chung trên /noel?')) return;
+        if (!window.confirm('Xóa ảnh này khỏi bộ ảnh của bạn?')) return;
         busy = true;
         setStatus('Đang xóa ảnh...');
         void deleteCloudPhoto(target)
-          .then(() => {
+          .then(async () => {
             if (disposed) return;
-            photos = photos.filter((p) => p.id !== target.id);
+            myPhotos = myPhotos.filter((p) => p.id !== target.id);
+            await refreshOwnerUsers();
             busy = false;
-            setStatus(`Đã xóa ảnh (còn ${photos.length}/${MAX_CLOUD_PHOTOS} ảnh).`);
+            setStatus(`Đã xóa ảnh (còn ${myPhotos.length}/${maxLimit} ảnh).`);
             render();
           })
           .catch((err) => {
@@ -369,19 +653,100 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
           });
       });
     });
+
+    // Master Owner Panel bindings
+    container.querySelector('#admin-refresh-users-btn')?.addEventListener('click', () => {
+      void refreshOwnerUsers().then(() => {
+        setStatus('Đã làm mới danh sách thành viên.');
+        render();
+      });
+    });
+    container.querySelectorAll<HTMLButtonElement>('button[data-owner-qr]').forEach((btn) => {
+      btn.addEventListener('click', () => navigateTo('home', { u: btn.dataset.ownerQr ?? '' }));
+    });
+    container.querySelectorAll<HTMLButtonElement>('button[data-owner-noel]').forEach((btn) => {
+      btn.addEventListener('click', () => navigateTo('noel', { u: btn.dataset.ownerNoel ?? '' }));
+    });
+    container.querySelectorAll<HTMLButtonElement>('button[data-owner-mod]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = allUsers.find((u) => u.profile.user_id === btn.dataset.ownerMod);
+        if (!target) return;
+        moderatingUser = target;
+        void fetchPhotosByOwnerId(target.profile.user_id).then((list) => {
+          if (disposed) return;
+          moderatingPhotos = list;
+          render();
+        });
+      });
+    });
+    container.querySelector('#admin-mod-close-btn')?.addEventListener('click', () => {
+      moderatingUser = null;
+      moderatingPhotos = [];
+      render();
+    });
+    container.querySelectorAll<HTMLButtonElement>('button[data-owner-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = allUsers.find((u) => u.profile.user_id === btn.dataset.ownerToggle);
+        if (!target || busy) return;
+        const nextActive = !target.profile.is_active;
+        busy = true;
+        void setUserActiveStatus(target.profile.user_id, nextActive)
+          .then(async () => {
+            if (disposed) return;
+            await refreshOwnerUsers();
+            busy = false;
+            setStatus(
+              nextActive
+                ? `Đã mở khóa @${target.profile.slug}.`
+                : `Đã khóa tạm thời @${target.profile.slug}.`,
+            );
+            render();
+          })
+          .catch((err) => {
+            if (disposed) return;
+            busy = false;
+            setStatus(err instanceof Error ? err.message : 'Cập nhật thất bại.', true);
+            render();
+          });
+      });
+    });
+    container.querySelectorAll<HTMLButtonElement>('button[data-mod-delete-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = moderatingPhotos.find((p) => p.id === btn.dataset.modDeleteId);
+        if (!target || busy) return;
+        if (!window.confirm(`Xóa ảnh này khỏi bộ ảnh của @${target.owner_slug}?`)) return;
+        busy = true;
+        void deleteCloudPhoto(target)
+          .then(async () => {
+            if (disposed) return;
+            moderatingPhotos = moderatingPhotos.filter((p) => p.id !== target.id);
+            myPhotos = myPhotos.filter((p) => p.id !== target.id);
+            await refreshOwnerUsers();
+            busy = false;
+            setStatus(`Đã gỡ ảnh khỏi @${target.owner_slug}.`);
+            render();
+          })
+          .catch((err) => {
+            if (disposed) return;
+            busy = false;
+            setStatus(err instanceof Error ? err.message : 'Gỡ ảnh thất bại.', true);
+            render();
+          });
+      });
+    });
   };
 
-  // Initial load
-  container.innerHTML = `<div class="admin-page"><div class="admin-shell"><div class="admin-card"><p class="admin-subtitle" style="margin:0">Đang kiểm tra trạng thái đăng nhập...</p></div></div></div>`;
+  container.innerHTML = `<div class="admin-page"><div class="admin-shell"><div class="admin-card"><p class="admin-subtitle" style="margin:0">Đang kiểm tra phiên đăng nhập...</p></div></div></div>`;
   void (async () => {
     if (!isCloudConfigured()) {
       render();
       return;
     }
     try {
-      session = await getCurrentOwnerSession();
-      if (session.isOwner) {
-        photos = await fetchCloudPhotos();
+      session = await getCurrentUserSession();
+      if (session.profile && session.userId) {
+        myPhotos = await fetchMyPhotos(session.userId);
+        await refreshOwnerUsers();
       }
     } catch {
       setStatus('Không kết nối được tới Supabase.', true);
