@@ -13,7 +13,8 @@ import {
 import { PhotoGalaxy, type GalaxyMode } from './PhotoGalaxy.ts';
 
 const STAR_COUNT = 3600;
-const SNOW_COUNT = 480;
+const SNOW_COUNT = 860;
+const BOKEH_COUNT = 64;
 const GIFT_BASE_Y = -3.85;
 const TREE_BASE_Y = -3.2;
 const TREE_HEIGHT = 7.85;
@@ -36,10 +37,10 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     float horizonBand = exp(-pow((h - 0.34) * 3.0, 2.0));
     float sideFade = pow(clamp(1.0 - abs(vWorldDir.x) * 0.56, 0.0, 1.0), 1.35);
 
-    vec3 zenith = vec3(0.008, 0.007, 0.018);
-    vec3 deepMid = vec3(0.016, 0.014, 0.032);
+    vec3 zenith = vec3(0.008, 0.012, 0.016);
+    vec3 deepMid = vec3(0.016, 0.019, 0.024);
     vec3 base = mix(deepMid, zenith, smoothstep(0.28, 0.92, h));
-    vec3 finalCol = mix(base, uSkyHorizon * 2.2, horizonBand * (0.48 + 0.52 * sideFade));
+    vec3 finalCol = mix(base, uSkyHorizon * 2.35, horizonBand * (0.48 + 0.52 * sideFade));
     gl_FragColor = vec4(finalCol, 1.0);
   }
 `;
@@ -107,7 +108,7 @@ const SNOW_VERTEX_SHADER = /* glsl */ `
     gl_PointSize = clamp(
       aSize * uPixelRatio * (34.0 / max(6.0, -mvPos.z)),
       1.6 * uPixelRatio,
-      4.4 * uPixelRatio
+      5.4 * uPixelRatio
     );
     gl_Position = projectionMatrix * mvPos;
   }
@@ -127,6 +128,51 @@ const SNOW_FRAGMENT_SHADER = /* glsl */ `
   }
 `;
 
+const BOKEH_VERTEX_SHADER = /* glsl */ `
+  attribute float aSize;
+  attribute float aPhase;
+  attribute float aAlpha;
+  attribute vec3 aColor;
+  uniform float uTime;
+  uniform float uPixelRatio;
+  uniform float uFocusDim;
+  varying vec3 vColor;
+  varying float vAlpha;
+
+  void main() {
+    vec3 pos = position;
+    pos.y += sin(uTime * 0.28 + aPhase) * 0.42;
+    pos.x += cos(uTime * 0.21 + aPhase * 1.3) * 0.28;
+    float pulse = 0.78 + 0.22 * sin(uTime * 0.85 + aPhase * 2.1);
+    vColor = aColor;
+    vAlpha = aAlpha * pulse * mix(1.0, 0.28, uFocusDim);
+
+    vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+    gl_PointSize = clamp(
+      aSize * uPixelRatio * (460.0 / max(10.0, -mvPos.z)),
+      18.0 * uPixelRatio,
+      92.0 * uPixelRatio
+    );
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const BOKEH_FRAGMENT_SHADER = /* glsl */ `
+  varying vec3 vColor;
+  varying float vAlpha;
+
+  void main() {
+    if (vAlpha <= 0.004) discard;
+    vec2 d = gl_PointCoord - 0.5;
+    float r = length(d) * 2.0;
+    if (r > 1.0) discard;
+    float disc = smoothstep(1.0, 0.22, r);
+    float rim = smoothstep(0.68, 0.88, r) * smoothstep(1.0, 0.88, r) * 0.45;
+    float shape = clamp(disc * 0.65 + rim, 0.0, 1.0);
+    gl_FragColor = vec4(vColor, shape * vAlpha);
+  }
+`;
+
 const HERO_VERTEX_SHADER = /* glsl */ `
   attribute vec3 aGiftPos;
   attribute vec3 aBurstPos;
@@ -137,7 +183,7 @@ const HERO_VERTEX_SHADER = /* glsl */ `
   attribute float aPhase;
   attribute float aOrder;
   attribute float aDim;
-  attribute float aRole; // 0 = pine canopy / ground pool, 1 = spiral ribbon, 2 = apex heart
+  attribute float aRole; // 0 = pine canopy, 1 = spiral ribbon, 2 = apex heart, 3 = ground stardust pool
 
   uniform float uTime;
   uniform float uPixelRatio;
@@ -237,7 +283,7 @@ const HERO_VERTEX_SHADER = /* glsl */ `
       alpha = visible * mix(0.55, 0.78, ribTwinkle);
       alpha = max(alpha, uGalaxyMix * 0.55);
       boost = 1.18 + isHead * 0.65;
-    } else {
+    } else if (aRole < 2.5) {
       vec3 p = mix(aBurstPos, aTreePos, uHeartForm);
       p.y += sin(uTime * 1.45) * 0.06 * uHeartForm;
       p = rotateY(p - vec3(0.0, ${HEART_CENTER_Y.toFixed(2)}, 0.0), sin(uTime * 0.52) * 0.22)
@@ -251,6 +297,21 @@ const HERO_VERTEX_SHADER = /* glsl */ `
       alpha = uHeartForm * mix(0.60, 0.82, hTwinkle);
       alpha = max(alpha, uGalaxyMix * 0.48);
       boost = 1.25;
+    } else {
+      vec3 groundAlive = aTreePos + vec3(
+        sin(uTime * 0.45 + aPhase) * 0.04,
+        sin(uTime * 0.7 + aPhase * 1.4) * 0.025,
+        cos(uTime * 0.42 + aPhase * 1.1) * 0.04
+      );
+      vec3 galPool = rotateY(aGalaxyPos, uTime * 0.12);
+      pos = mix(groundAlive, galPool, uGalaxyMix);
+
+      float candleWave = 0.5 + 0.5 * sin(length(aTreePos.xz) * 0.65 - uTime * 0.65 + aPhase * 0.25);
+      baseCol = mix(pickSlotColor(aColorSlot), uCol2, candleWave * 0.26);
+
+      float twinkle = 0.72 + 0.28 * sin(uTime * 2.1 + aPhase * 1.9);
+      alpha = mix(0.32, 0.72, max(uTreeForm, uGalaxyMix)) * aDim * twinkle;
+      boost = mix(0.95 + candleWave * 0.14, 0.85, uGalaxyMix);
     }
 
     vColor = baseCol * boost;
@@ -308,11 +369,13 @@ export class NoelExperience {
   private readonly composer: EffectComposer;
   private readonly bloomPass: UnrealBloomPass;
 
-  // Sky dome, multi-layer stars & drifting snowfall
+  // Sky dome, multi-layer stars, warm bokeh fairy lights & drifting snowfall
   private readonly skyDome: THREE.Mesh;
   private readonly skyMat: THREE.ShaderMaterial;
   private readonly starPoints: THREE.Points;
   private readonly starMat: THREE.ShaderMaterial;
+  private readonly bokehPoints: THREE.Points;
+  private readonly bokehMat: THREE.ShaderMaterial;
   private readonly snowPoints: THREE.Points;
   private readonly snowMat: THREE.ShaderMaterial;
 
@@ -422,6 +485,11 @@ export class NoelExperience {
     this.starMat = starBundle.material;
     this.scene.add(this.starPoints);
 
+    const bokehBundle = this.buildBokehLights(pixelRatio);
+    this.bokehPoints = bokehBundle.points;
+    this.bokehMat = bokehBundle.material;
+    this.scene.add(this.bokehPoints);
+
     const snowBundle = this.buildSnowfall(pixelRatio);
     this.snowPoints = snowBundle.points;
     this.snowMat = snowBundle.material;
@@ -433,20 +501,20 @@ export class NoelExperience {
     this.scene.add(this.heroPoints);
 
     this.giftBodyMat = new THREE.MeshStandardMaterial({
-      color: 0xfff8ee,
-      emissive: new THREE.Color(0xf0b94b),
-      emissiveIntensity: 0.14,
-      roughness: 0.36,
+      color: 0x6b1420,
+      emissive: new THREE.Color(0x3b0b12),
+      emissiveIntensity: 0.3,
+      roughness: 0.52,
       metalness: 0.08,
       transparent: true,
       opacity: 1,
     });
     this.giftRibbonMat = new THREE.MeshStandardMaterial({
-      color: 0xf0b94b,
-      emissive: new THREE.Color(0xc2761d),
+      color: 0xebc26b,
+      emissive: new THREE.Color(0xc28524),
       emissiveIntensity: 0.55,
-      roughness: 0.3,
-      metalness: 0.45,
+      roughness: 0.26,
+      metalness: 0.62,
       transparent: true,
       opacity: 1,
     });
@@ -455,7 +523,7 @@ export class NoelExperience {
       transparent: true,
       opacity: 0.85,
     });
-    this.giftPointLight = new THREE.PointLight(0xffd066, 0, 10, 1.8);
+    this.giftPointLight = new THREE.PointLight(0xffd066, 1.35, 11, 1.7);
     this.buildGiftBox();
     this.scene.add(this.giftGroup);
 
@@ -535,9 +603,6 @@ export class NoelExperience {
     setColorUniform(this.skyMat.uniforms.uSkyHorizon.value as THREE.Color, pal.skyHorizon);
     setColorUniform(this.snowMat.uniforms.uSnowTint.value as THREE.Color, pal.snowTint);
 
-    setColorUniform(this.giftRibbonMat.color, pal.col0);
-    setColorUniform(this.giftRibbonMat.emissive, pal.col1);
-    setColorUniform(this.giftBodyMat.emissive, pal.col0);
     setColorUniform(this.giftPointLight.color, pal.heart0);
     setColorUniform(this.rimLight.color, pal.col0);
   }
@@ -609,6 +674,65 @@ export class NoelExperience {
     return { points: new THREE.Points(geom, material), material };
   }
 
+  private buildBokehLights(pixelRatio: number): {
+    points: THREE.Points;
+    material: THREE.ShaderMaterial;
+  } {
+    const rand = seededRand(25122026);
+    const positions = new Float32Array(BOKEH_COUNT * 3);
+    const sizes = new Float32Array(BOKEH_COUNT);
+    const phases = new Float32Array(BOKEH_COUNT);
+    const alphas = new Float32Array(BOKEH_COUNT);
+    const colors = new Float32Array(BOKEH_COUNT * 3);
+
+    const amber = new THREE.Color('#ffcf70');
+    const cream = new THREE.Color('#ffe9b8');
+    const crimson = new THREE.Color('#ff5c64');
+    const emerald = new THREE.Color('#39b87a');
+
+    for (let i = 0; i < BOKEH_COUNT; i += 1) {
+      const r = 15 + rand() * 17;
+      const angle = rand() * Math.PI * 2;
+      positions[i * 3] = Math.cos(angle) * r;
+      positions[i * 3 + 1] = -4.8 + rand() * 13.6;
+      positions[i * 3 + 2] = Math.sin(angle) * r;
+
+      sizes[i] = 1.6 + rand() * 2.8;
+      phases[i] = rand() * Math.PI * 2;
+      alphas[i] = 0.08 + rand() * 0.08;
+
+      const roll = rand();
+      const c = roll < 0.55 ? amber : roll < 0.75 ? cream : roll < 0.9 ? crimson : emerald;
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geom.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    geom.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+    geom.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
+    geom.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+
+    const material = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uPixelRatio: { value: pixelRatio },
+        uFocusDim: { value: 0 },
+      },
+      vertexShader: BOKEH_VERTEX_SHADER,
+      fragmentShader: BOKEH_FRAGMENT_SHADER,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const points = new THREE.Points(geom, material);
+    points.frustumCulled = false;
+    return { points, material };
+  }
+
   private buildSnowfall(pixelRatio: number): {
     points: THREE.Points;
     material: THREE.ShaderMaterial;
@@ -624,7 +748,7 @@ export class NoelExperience {
       positions[i * 3] = (rand() - 0.5) * 36.0;
       positions[i * 3 + 1] = -8.5 + rand() * 19.0;
       positions[i * 3 + 2] = -10.0 + rand() * 18.0;
-      sizes[i] = 0.75 + rand() * 1.35;
+      sizes[i] = 0.7 + rand() * 1.65;
       phases[i] = rand() * Math.PI * 2;
       speeds[i] = 0.42 + rand() * 0.72;
       drifts[i] = 0.35 + rand() * 0.7;
@@ -815,7 +939,7 @@ export class NoelExperience {
       phases[idx] = rand() * Math.PI * 2;
       orders[idx] = 0.04;
       dims[idx] = THREE.MathUtils.clamp(radialDim * (0.65 + rand() * 0.35), 0.05, 0.82);
-      roles[idx] = 0;
+      roles[idx] = 3;
     }
 
     // 2. Tightly fitted slender spiral neon ribbon (12%, 4.8 turns)
@@ -997,7 +1121,7 @@ export class NoelExperience {
 
     const lidOpen = snap.giftOpen > 0 ? easeOutBack(Math.min(1, snap.giftOpen * 1.15)) : 0;
     this.lidPivot.rotation.x = -lidOpen * 1.75;
-    this.giftPointLight.intensity = Math.max(0, snap.giftOpen * (1 - snap.treeForm * 0.65)) * 3.2;
+    this.giftPointLight.intensity = 1.2 + Math.max(0, snap.giftOpen * (1 - snap.treeForm * 0.6)) * 2.8;
     this.giftInnerMat.opacity = Math.max(0.12, snap.giftOpen * (1 - snap.treeForm * 0.52));
 
     if (snap.spiralProgress > 0.01 && snap.spiralProgress < 0.99 && !snap.completed) {
@@ -1102,6 +1226,7 @@ export class NoelExperience {
     this.renderer.setPixelRatio(pr);
     this.heroMat.uniforms.uPixelRatio.value = pr;
     this.starMat.uniforms.uPixelRatio.value = pr;
+    this.bokehMat.uniforms.uPixelRatio.value = pr;
     this.snowMat.uniforms.uPixelRatio.value = pr;
   }
 
@@ -1122,6 +1247,7 @@ export class NoelExperience {
 
     this.heroMat.uniforms.uTime.value = this.elapsedSec;
     this.starMat.uniforms.uTime.value = this.elapsedSec;
+    this.bokehMat.uniforms.uTime.value = this.elapsedSec;
     this.snowMat.uniforms.uTime.value = this.elapsedSec;
 
     const kState = 1 - Math.exp(-4.2 * dt);
@@ -1129,6 +1255,7 @@ export class NoelExperience {
     this.focusDim = THREE.MathUtils.lerp(this.focusDim, this.targetFocusDim, kState);
     this.heroMat.uniforms.uGalaxyMix.value = this.galaxyMix;
     this.heroMat.uniforms.uFocusDim.value = this.focusDim;
+    this.bokehMat.uniforms.uFocusDim.value = this.focusDim;
     this.snowMat.uniforms.uFocusDim.value = this.focusDim;
 
     const giftOpacity = Math.max(0, 1 - this.galaxyMix * 1.15);
@@ -1181,6 +1308,8 @@ export class NoelExperience {
     this.skyMat.dispose();
     this.starPoints.geometry.dispose();
     this.starMat.dispose();
+    this.bokehPoints.geometry.dispose();
+    this.bokehMat.dispose();
     this.snowPoints.geometry.dispose();
     this.snowMat.dispose();
     this.heroPoints.geometry.dispose();

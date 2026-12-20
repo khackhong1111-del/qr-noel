@@ -28,8 +28,8 @@ function renderRoute(route: ParsedRoute): void {
 
   if (route.name === 'noel') {
     document.title = route.params.u
-      ? `Merry Christmas ✦ @${route.params.u}`
-      : 'Merry Christmas ✦ noel.js';
+      ? `Merry Christmas — @${route.params.u}`
+      : 'Merry Christmas';
     activePage = mountNoelPage(rootEl!, route.params);
   } else if (route.name === 'admin') {
     document.title = 'Quản Lý Tài Khoản & 20 Ảnh Giáng Sinh';

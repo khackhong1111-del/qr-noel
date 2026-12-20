@@ -283,7 +283,7 @@ async function createLandmarkerWithFallback(): Promise<{
 }
 
 export class HandTracker {
-  private readonly previewCanvas: HTMLCanvasElement;
+  private readonly previewCanvas: HTMLCanvasElement | null;
   private readonly previewCtx: CanvasRenderingContext2D | null;
   private readonly onUpdate: (update: HandTrackingUpdate) => void;
   private readonly debouncer = new GestureDebouncer(0.22, 200, 1200);
@@ -298,9 +298,12 @@ export class HandTracker {
   private active = false;
   private disposed = false;
 
-  constructor(previewCanvas: HTMLCanvasElement, onUpdate: (update: HandTrackingUpdate) => void) {
+  constructor(
+    previewCanvas: HTMLCanvasElement | null,
+    onUpdate: (update: HandTrackingUpdate) => void,
+  ) {
     this.previewCanvas = previewCanvas;
-    this.previewCtx = previewCanvas.getContext('2d');
+    this.previewCtx = previewCanvas ? previewCanvas.getContext('2d') : null;
     this.onUpdate = onUpdate;
   }
 
@@ -581,12 +584,14 @@ export class HandTracker {
       }
     }
 
-    this.drawPreview(video, handLandmarks);
+    if (this.previewCtx && this.previewCanvas) {
+      this.drawPreview(video, handLandmarks);
+    }
   };
 
   private drawPreview(video: HTMLVideoElement, landmarks: NormalizedLandmark[] | null): void {
     const ctx = this.previewCtx;
-    if (!ctx) return;
+    if (!ctx || !this.previewCanvas) return;
     const w = this.previewCanvas.width;
     const h = this.previewCanvas.height;
 
@@ -641,7 +646,7 @@ export class HandTracker {
     this.lastVideoTime = -1;
     this.lastTimestampMs = 0;
     this.debouncer.reset();
-    if (this.previewCtx) {
+    if (this.previewCtx && this.previewCanvas) {
       this.previewCtx.clearRect(0, 0, this.previewCanvas.width, this.previewCanvas.height);
     }
   }

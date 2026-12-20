@@ -650,8 +650,12 @@ export class PhotoGalaxy {
         targetScale = 0;
         targetOpacity = 0;
       } else if (isFocused) {
-        this._targetPos.copy(camera.position).addScaledVector(this._forward, 4.9);
-        targetScale = 1.65;
+        const focusDist = 4.9;
+        this._targetPos.copy(camera.position).addScaledVector(this._forward, focusDist);
+        const visH = 2 * focusDist * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+        const visW = visH * camera.aspect;
+        const maxFitScale = (Math.min(visW, visH) * 0.82) / CARD_OUTER;
+        targetScale = Math.min(1.62, Math.max(0.72, maxFitScale));
         targetFrameEmissive = 1.05;
         targetOpacity = 1;
         targetTint = 0.6;

@@ -1,11 +1,11 @@
-/* /noel Cinematic Particle Tree & Interactive Photo Galaxy */
+/* /noel Full-Screen Luxury Christmas Experience (static UI, zero CSS motion) */
 .noel-page {
   position: relative;
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #030308;
-  color: #f6f3ff;
+  background: #040709;
+  color: #fff7e6;
   font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
   user-select: none;
 }
@@ -24,7 +24,7 @@
   cursor: grabbing;
 }
 
-/* Entry Overlay (unlocks Web Audio & optional webcam cleanly on iOS/Android/Desktop) */
+/* Luxury Christmas Entry Overlay (live snowfall, bokeh & gift box remain crisp behind) */
 .noel-entry {
   position: fixed;
   inset: 0;
@@ -33,457 +33,125 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 18px;
   padding: 24px;
-  background: radial-gradient(circle at center, rgba(24, 12, 34, 0.42) 0%, rgba(4, 4, 10, 0.84) 72%);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  transition: opacity 0.55s ease, visibility 0.55s ease;
+  background: radial-gradient(
+    ellipse at 50% 45%,
+    rgba(34, 12, 16, 0.18) 0%,
+    rgba(7, 14, 12, 0.48) 58%,
+    rgba(3, 6, 8, 0.78) 100%
+  );
 }
 
-.noel-entry.hidden {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
+.noel-entry[hidden] {
+  display: none;
 }
 
-.noel-entry-kicker {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 12px;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: rgba(255, 198, 224, 0.82);
+.noel-entry-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+  max-width: 560px;
+  margin-bottom: clamp(48px, 12vh, 130px);
+}
+
+.noel-entry-ornament {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: #efd28d;
+}
+
+.noel-orn-line {
+  display: block;
+  width: 54px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    rgba(236, 202, 126, 0) 0%,
+    rgba(236, 202, 126, 0.55) 100%
+  );
+}
+
+.noel-orn-line:last-child {
+  background: linear-gradient(
+    90deg,
+    rgba(236, 202, 126, 0.55) 0%,
+    rgba(236, 202, 126, 0) 100%
+  );
+}
+
+.noel-orn-star {
+  display: block;
+  color: #efd28d;
+  filter: drop-shadow(0 0 8px rgba(239, 210, 141, 0.45));
 }
 
 .noel-entry-title {
   margin: 0;
   font-family: 'Great Vibes', 'Cormorant Garamond', Georgia, serif;
-  font-size: clamp(44px, 8vw, 72px);
+  font-size: clamp(48px, 9.5vw, 84px);
   font-weight: 400;
-  color: #fff6fa;
-  text-align: center;
-  text-shadow: 0 0 28px rgba(255, 158, 199, 0.52);
-  line-height: 1.1;
+  line-height: 1.08;
+  color: #fff7e6;
+  text-shadow:
+    0 2px 26px rgba(240, 185, 75, 0.36),
+    0 0 8px rgba(255, 240, 205, 0.25);
 }
 
 .noel-entry-sub {
-  margin: -8px 0 6px;
+  margin: -4px 0 4px;
   font-family: 'Cormorant Garamond', Georgia, serif;
-  font-size: 20px;
+  font-size: clamp(19px, 3.2vw, 24px);
   font-style: italic;
-  color: rgba(255, 232, 242, 0.85);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: #ebd29d;
+  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.55);
 }
 
 .noel-entry-btn {
-  padding: 15px 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 15px 34px;
+  min-height: 52px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 228, 174, 0.65);
-  background: linear-gradient(135deg, rgba(240, 185, 75, 0.95), rgba(196, 118, 28, 0.95));
-  color: #1c1104;
-  font-family: inherit;
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
+  background: linear-gradient(180deg, rgba(112, 20, 31, 0.9) 0%, rgba(64, 10, 17, 0.95) 100%);
+  border: 1px solid rgba(238, 205, 132, 0.78);
+  outline: 1px solid rgba(238, 205, 132, 0.24);
+  outline-offset: 4px;
+  box-shadow:
+    0 14px 40px rgba(0, 0, 0, 0.55),
+    0 0 26px rgba(230, 176, 78, 0.22),
+    inset 0 1px 0 rgba(255, 243, 212, 0.38);
+  color: #fae8be;
+  font-family: 'Cormorant Garamond', 'Be Vietnam Pro', Georgia, serif;
+  font-size: clamp(18px, 2.8vw, 21px);
+  font-weight: 600;
+  letter-spacing: 0.08em;
   cursor: pointer;
-  box-shadow: 0 10px 38px rgba(240, 185, 75, 0.36), inset 0 1px 0 rgba(255, 250, 232, 0.65);
-  transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
 }
 
 .noel-entry-btn:hover {
-  transform: translateY(-2px) scale(1.02);
-  filter: brightness(1.08);
-  box-shadow: 0 14px 44px rgba(240, 185, 75, 0.5);
+  border-color: #f6dca0;
+  background: linear-gradient(180deg, rgba(128, 24, 36, 0.94) 0%, rgba(76, 13, 21, 0.98) 100%);
 }
 
-.noel-entry-btn:active {
-  transform: scale(0.97);
+.noel-entry-btn:focus-visible {
+  outline: 2px solid #f6dca0;
+  outline-offset: 5px;
 }
 
-.noel-entry-hint {
-  margin: 0;
-  font-size: 12.5px;
-  text-align: center;
-  color: rgba(255, 232, 198, 0.8);
-}
-
-.noel-entry-back {
-  border: none;
-  background: transparent;
-  color: rgba(220, 214, 240, 0.68);
-  font-family: inherit;
-  font-size: 13px;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
-
-.noel-entry-back:hover {
-  color: #ffffff;
-}
-
-/* Split Phase 1 Overlays — clean borderless floating code matching reference video */
-.noel-code-panel {
-  position: fixed;
-  left: max(22px, env(safe-area-inset-left));
-  top: 50%;
-  transform: translateY(-50%);
-  width: min(330px, calc(100vw - 32px));
-  padding: 6px 8px;
-  border-radius: 8px;
-  background: transparent;
-  border: none;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.9);
-  z-index: 20;
-  pointer-events: none;
-  transition: opacity 0.55s ease, transform 0.55s ease;
-}
-
-.noel-code-panel.collapsed {
-  opacity: 0;
-  transform: translate(-18px, -50%);
-}
-
-.noel-code-head {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  margin-bottom: 10px;
-  padding-bottom: 4px;
-  border-bottom: none;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 13px;
-  color: rgba(255, 226, 239, 0.92);
-  letter-spacing: 0.04em;
-}
-
-.noel-code-body {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 12px;
-  line-height: 1.65;
-  color: #edf1ff;
-}
-
-.noel-code-line {
-  display: flex;
-  align-items: baseline;
-  min-height: 1.65em;
-  padding-left: 8px;
-  border-left: 2px solid transparent;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.noel-code-line.is-active {
-  border-left-color: rgba(255, 182, 214, 0.85);
-}
-
-.noel-line-num {
-  width: 24px;
+.noel-btn-spark {
   flex-shrink: 0;
-  color: rgba(190, 184, 218, 0.45);
-  text-align: right;
-  padding-right: 10px;
-  font-size: 11px;
+  color: #efd28d;
 }
 
-.tok-comment {
-  color: rgba(188, 178, 214, 0.72);
-  font-style: italic;
-}
-
-.tok-kw {
-  color: #ff8dc4;
-}
-
-.tok-str {
-  color: #a7f3c8;
-}
-
-.tok-fn {
-  color: #ffd88d;
-}
-
-.tok-num {
-  color: #93c5fd;
-}
-
-.noel-cursor {
-  display: inline-block;
-  width: 7px;
-  height: 1.05em;
-  margin-left: 2px;
-  vertical-align: -2px;
-  background: #ff9ec7;
-  box-shadow: 0 0 8px #ff9ec7;
-  animation: noel-blink 0.9s steps(2, start) infinite;
-}
-
-@keyframes noel-blink {
-  0%, 49% { opacity: 1; }
-  50%, 100% { opacity: 0; }
-}
-
-/* Right Calligraphy Overlay */
-.noel-greeting-panel {
-  position: fixed;
-  right: max(28px, env(safe-area-inset-right));
-  top: 50%;
-  transform: translateY(-50%);
-  width: min(340px, calc(100vw - 48px));
-  text-align: center;
-  z-index: 20;
-  pointer-events: none;
-  transition: opacity 0.6s ease, transform 0.6s ease;
-}
-
-.noel-greeting-panel.collapsed {
-  opacity: 0 !important;
-  transform: translate(18px, -50%);
-}
-
-.noel-greeting-title {
-  margin: 0;
-  font-family: 'Great Vibes', 'Cormorant Garamond', Georgia, serif;
-  font-size: clamp(38px, 4.4vw, 62px);
-  font-weight: 400;
-  line-height: 1.15;
-  color: #fbf7ff;
-  text-shadow: 0 0 24px rgba(255, 198, 226, 0.55), 0 0 8px rgba(255, 255, 255, 0.35);
-}
-
-.noel-greeting-divider {
-  width: 140px;
-  height: 1px;
-  margin: 14px auto;
-  background: linear-gradient(90deg, transparent 0%, rgba(255, 220, 236, 0.85) 50%, transparent 100%);
-  position: relative;
-}
-
-.noel-greeting-divider::after {
-  content: '✦';
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  font-size: 11px;
-  color: #ffd7ec;
-  background: #04040a;
-  padding: 0 6px;
-}
-
-.noel-greeting-to {
-  margin: 0;
-  font-family: 'Cormorant Garamond', Georgia, serif;
-  font-size: clamp(22px, 2.3vw, 30px);
-  font-style: italic;
-  font-weight: 600;
-  color: #ffe3f0;
-  letter-spacing: 0.03em;
-  text-shadow: 0 0 18px rgba(255, 158, 199, 0.45);
-}
-
-/* Top Utility Bars */
-.noel-top-left,
-.noel-top-right {
-  position: fixed;
-  top: max(14px, env(safe-area-inset-top));
-  z-index: 30;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.noel-top-left {
-  left: max(14px, env(safe-area-inset-left));
-}
-
-.noel-top-right {
-  right: max(14px, env(safe-area-inset-right));
-  justify-content: flex-end;
-}
-
-.noel-pill-btn {
-  height: 36px;
-  padding: 0 14px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 214, 234, 0.24);
-  background: rgba(14, 12, 26, 0.62);
-  color: #f6efff;
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 500;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
-}
-
-.noel-pill-btn:hover {
-  background: rgba(40, 28, 58, 0.78);
-  border-color: rgba(255, 196, 224, 0.55);
-}
-
-.noel-pill-btn:active {
-  transform: scale(0.96);
-}
-
-.noel-pill-btn.active {
-  background: linear-gradient(135deg, rgba(255, 107, 169, 0.85), rgba(190, 68, 128, 0.85));
-  border-color: rgba(255, 215, 235, 0.7);
-  color: #ffffff;
-}
-
-.noel-page.theme-gold .noel-pill-btn.active {
-  background: linear-gradient(135deg, rgba(255, 190, 59, 0.92), rgba(217, 119, 6, 0.92));
-  border-color: rgba(255, 240, 180, 0.8);
-  color: #161006;
-}
-
-/* Bottom Interactive Action Dock */
-.noel-bottom-dock {
-  position: fixed;
-  bottom: max(16px, env(safe-area-inset-bottom));
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 30;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 8px;
-  padding: 8px;
-  max-width: calc(100vw - 24px);
-  border-radius: 26px;
-  background: rgba(12, 10, 24, 0.66);
-  border: 1px solid rgba(255, 214, 234, 0.22);
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  transition: opacity 0.45s ease, transform 0.45s ease;
-}
-
-.noel-bottom-dock.hidden {
-  opacity: 0;
-  pointer-events: none;
-  transform: translate(-50%, 18px);
-}
-
-/* Corner PiP Webcam Preview */
-.noel-pip {
-  position: fixed;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: max(84px, calc(env(safe-area-inset-bottom) + 74px));
-  z-index: 35;
-  width: 176px;
-  padding: 6px;
-  border-radius: 14px;
-  background: rgba(10, 8, 22, 0.72);
-  border: 1px solid rgba(255, 198, 224, 0.35);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.noel-pip[hidden] {
-  display: none;
-}
-
-.noel-pip-canvas {
-  width: 164px;
-  height: 123px;
-  border-radius: 9px;
-  background: #0d0b1a;
-  display: block;
-}
-
-.noel-gesture-badge {
-  text-align: center;
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: rgba(255, 158, 199, 0.16);
-  color: #ffe3f0;
-  border: 1px solid rgba(255, 182, 214, 0.25);
-}
-
-/* Subtle non-blocking toast */
-.noel-toast {
-  position: fixed;
-  top: max(62px, calc(env(safe-area-inset-top) + 48px));
-  left: 50%;
-  transform: translate(-50%, -8px);
-  z-index: 45;
-  padding: 8px 16px;
-  border-radius: 999px;
-  background: rgba(20, 14, 34, 0.88);
-  border: 1px solid rgba(255, 198, 224, 0.35);
-  color: #fff2f8;
-  font-size: 12.5px;
-  max-width: calc(100vw - 32px);
-  text-align: center;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.28s ease, transform 0.28s ease;
-}
-
-.noel-toast.show {
-  opacity: 1;
-  transform: translate(-50%, 0);
-}
-
-@media (max-width: 900px) {
-  .noel-code-panel {
-    top: max(58px, calc(env(safe-area-inset-top) + 46px));
-    left: 12px;
-    transform: none;
-    width: min(300px, calc(100vw - 24px));
-    padding: 10px 12px;
-  }
-
-  .noel-code-panel.collapsed {
-    transform: translateY(-14px);
-  }
-
-  .noel-code-body {
-    font-size: 10.5px;
-    line-height: 1.5;
-  }
-
-  .noel-greeting-panel {
-    top: auto;
-    bottom: max(22px, env(safe-area-inset-bottom));
-    right: 50%;
-    transform: translateX(50%);
-    width: calc(100vw - 32px);
-  }
-
-  .noel-greeting-panel.collapsed {
-    transform: translate(50%, 14px);
-  }
-
-  .noel-pill-btn {
-    height: 34px;
-    padding: 0 11px;
-    font-size: 11.5px;
-  }
-
-  .noel-pip {
-    width: 140px;
-    bottom: max(126px, calc(env(safe-area-inset-bottom) + 116px));
-  }
-
-  .noel-pip-canvas {
-    width: 128px;
-    height: 96px;
-  }
+.noel-entry-btn-label {
+  line-height: 1;
 }

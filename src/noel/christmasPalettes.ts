@@ -48,7 +48,7 @@ export const CHRISTMAS_MOODS: ChristmasMoodDef[] = [
     ribbon1: '#fff8de',
     heart0: '#ffd066',
     heart1: '#ff8260',
-    skyHorizon: '#1b1209',
+    skyHorizon: '#26180a',
     snowTint: '#fff5de',
   },
   {
@@ -63,7 +63,7 @@ export const CHRISTMAS_MOODS: ChristmasMoodDef[] = [
     ribbon1: '#fff8e1',
     heart0: '#ffd873',
     heart1: '#fff6da',
-    skyHorizon: '#0c1a14',
+    skyHorizon: '#0f2419',
     snowTint: '#ecfbf2',
   },
   {
@@ -78,7 +78,7 @@ export const CHRISTMAS_MOODS: ChristmasMoodDef[] = [
     ribbon1: '#fff7e6',
     heart0: '#ff7a88',
     heart1: '#fff2f4',
-    skyHorizon: '#1d0c12',
+    skyHorizon: '#260e14',
     snowTint: '#ffefe8',
   },
   {
@@ -93,7 +93,7 @@ export const CHRISTMAS_MOODS: ChristmasMoodDef[] = [
     ribbon1: '#fff8fb',
     heart0: '#ff9bc2',
     heart1: '#ffffff',
-    skyHorizon: '#170c1c',
+    skyHorizon: '#1e0f1c',
     snowTint: '#fff0f6',
   },
 ];
