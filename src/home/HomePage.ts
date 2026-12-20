@@ -1,0 +1,293 @@
+import { generateQrMatrix } from '../qr/qrGenerator.ts';
+import { buildNoelAbsoluteUrl, DEFAULT_NOEL_TO, navigateTo } from '../router.ts';
+import { SEASON_CONFIGS, SEASON_ORDER, type SeasonId } from '../seasons/seasonConfigs.ts';
+import { VoxelTreeScene } from '../scene/VoxelTreeScene.ts';
+
+const CYCLE_DURATION_MS = 5000;
+
+function requireChild<T extends HTMLElement>(root: ParentNode, selector: string): T {
+  const el = root.querySelector(selector);
+  if (!el) {
+    throw new Error(`Missing required DOM element: ${selector}`);
+  }
+  return el as T;
+}
+
+function escapeAttr(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
+export interface MountedPage {
+  dispose(): void;
+}
+
+export function mountHomePage(container: HTMLElement, initialRecipient = ''): MountedPage {
+  const cleanInitial =
+    initialRecipient && initialRecipient !== DEFAULT_NOEL_TO ? initialRecipient.slice(0, 28) : '';
+
+  container.innerHTML = `
+    <div id="app">
+      <div class="bg-orb bg-orb-a" aria-hidden="true"></div>
+      <div class="bg-orb bg-orb-b" aria-hidden="true"></div>
+
+      <canvas id="scene-canvas" aria-label="Mô hình cây Voxel 3D biến đổi thành mã QR theo mùa"></canvas>
+
+      <header class="ui-chrome top-dock" aria-label="4 mùa tự động chuyển đổi">
+        <div class="glass-dock season-bar">
+          <div class="season-pills" role="tablist" aria-label="4 mùa trong năm">
+            <button class="season-pill active" type="button" role="tab" aria-selected="true" data-season="spring">
+              <span class="pill-label">🌸 Xuân</span>
+              <span class="pill-progress" aria-hidden="true"></span>
+            </button>
+            <button class="season-pill" type="button" role="tab" aria-selected="false" data-season="summer">
+              <span class="pill-label">🌳 Hạ</span>
+              <span class="pill-progress" aria-hidden="true"></span>
+            </button>
+            <button class="season-pill" type="button" role="tab" aria-selected="false" data-season="autumn">
+              <span class="pill-label">🍁 Thu</span>
+              <span class="pill-progress" aria-hidden="true"></span>
+            </button>
+            <button class="season-pill" type="button" role="tab" aria-selected="false" data-season="winter">
+              <span class="pill-label">🎄 Đông</span>
+              <span class="pill-progress" aria-hidden="true"></span>
+            </button>
+          </div>
+        </div>
+
+        <div id="status-caption" class="status-caption" aria-live="polite">
+          Hoa Anh Đào Cổ Thụ • Tự động chuyển mùa 5s • Chạm cây để quét QR
+        </div>
+      </header>
+
+      <footer class="ui-chrome bottom-dock" aria-label="Thao tác xem QR và xuất ảnh">
+        <div class="glass-dock control-bar">
+          <input
+            id="recipient-input"
+            class="recipient-input"
+            type="text"
+            maxlength="28"
+            placeholder="Tên người nhận (vd: My Love)"
+            aria-label="Tên người nhận trên trang /noel"
+            value="${escapeAttr(cleanInitial)}"
+          />
+          <button id="open-noel-btn" class="btn btn-festive" type="button">
+            🎁 Mở trang đích /noel
+          </button>
+          <button id="open-admin-btn" class="btn btn-secondary" type="button">
+            🔐 Quản lý ảnh
+          </button>
+          <button id="toggle-view-btn" class="btn btn-primary" type="button">
+            Xem QR
+          </button>
+          <button id="export-png-btn" class="btn btn-secondary" type="button">
+            Tải ảnh PNG
+          </button>
+          <button id="hide-ui-btn" class="btn btn-ghost" type="button" title="Phím tắt: H">
+            Ẩn UI
+          </button>
+        </div>
+      </footer>
+
+      <button
+        id="restore-ui-btn"
+        class="restore-ui-btn"
+        type="button"
+        aria-label="Hiện lại giao diện"
+        title="Hiện UI (H / Esc)"
+        hidden
+      >
+        Hiện UI
+      </button>
+    </div>
+  `;
+
+  const appEl = requireChild<HTMLDivElement>(container, '#app');
+  const canvas = requireChild<HTMLCanvasElement>(container, '#scene-canvas');
+  const statusCaption = requireChild<HTMLDivElement>(container, '#status-caption');
+  const recipientInput = requireChild<HTMLInputElement>(container, '#recipient-input');
+  const openNoelBtn = requireChild<HTMLButtonElement>(container, '#open-noel-btn');
+  const openAdminBtn = requireChild<HTMLButtonElement>(container, '#open-admin-btn');
+  const toggleViewBtn = requireChild<HTMLButtonElement>(container, '#toggle-view-btn');
+  const exportPngBtn = requireChild<HTMLButtonElement>(container, '#export-png-btn');
+  const hideUiBtn = requireChild<HTMLButtonElement>(container, '#hide-ui-btn');
+  const restoreUiBtn = requireChild<HTMLButtonElement>(container, '#restore-ui-btn');
+
+  const seasonButtons = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('.season-pill[data-season]'),
+  );
+  const progressBars = new Map<SeasonId, HTMLSpanElement>();
+  for (const btn of seasonButtons) {
+    const season = btn.dataset.season as SeasonId;
+    const bar = btn.querySelector<HTMLSpanElement>('.pill-progress');
+    if (bar) {
+      progressBars.set(season, bar);
+    }
+  }
+
+  let activeSeason: SeasonId = 'spring';
+  let cycleElapsedMs = 0;
+  let uiHidden = false;
+  let currentRecipient = cleanInitial;
+  let debounceTimer: number | null = null;
+  let disposed = false;
+
+  const initialQrUrl = buildNoelAbsoluteUrl(
+    currentRecipient ? { to: currentRecipient } : undefined,
+  );
+  const initialQr = generateQrMatrix(initialQrUrl);
+  const scene = new VoxelTreeScene(canvas, initialQr, activeSeason, {
+    onStateChange: () => {
+      syncUiState();
+    },
+  });
+
+  function setUiHidden(hidden: boolean): void {
+    uiHidden = hidden;
+    appEl.classList.toggle('ui-hidden', hidden);
+    restoreUiBtn.hidden = !hidden;
+  }
+
+  function selectSeason(season: SeasonId, resetTimer = true): void {
+    activeSeason = season;
+    scene.setSeason(season);
+    if (resetTimer) {
+      cycleElapsedMs = 0;
+    }
+    syncUiState();
+  }
+
+  function advanceSeason(): void {
+    const idx = SEASON_ORDER.indexOf(activeSeason);
+    const next = SEASON_ORDER[(idx + 1) % SEASON_ORDER.length];
+    selectSeason(next, true);
+  }
+
+  function syncUiState(): void {
+    const state = scene.getState();
+    const cfg = SEASON_CONFIGS[activeSeason];
+    document.documentElement.style.setProperty('--accent', cfg.accentColor);
+
+    for (const btn of seasonButtons) {
+      const s = btn.dataset.season as SeasonId;
+      const isActive = s === activeSeason;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-selected', String(isActive));
+    }
+
+    toggleViewBtn.textContent = state.viewMode === 'qr' ? 'Xem Cây 3D' : 'Xem QR';
+
+    if (state.viewMode === 'qr' || state.qrRevealFactor > 0.35) {
+      statusCaption.textContent = `Mã QR Mùa ${cfg.label} • Quét mở trang quà tặng /noel`;
+    } else {
+      statusCaption.textContent = `${cfg.speciesName} • Tự động chuyển mùa 5s • Chạm cây để quét QR`;
+    }
+  }
+
+  function updateProgressBars(): void {
+    const progress = Math.max(0, Math.min(1, cycleElapsedMs / CYCLE_DURATION_MS));
+    for (const season of SEASON_ORDER) {
+      const bar = progressBars.get(season);
+      if (!bar) continue;
+      bar.style.transform = `scaleX(${season === activeSeason ? progress : 0})`;
+    }
+  }
+
+  for (const btn of seasonButtons) {
+    btn.addEventListener('click', () => {
+      const s = btn.dataset.season as SeasonId | undefined;
+      if (s) {
+        selectSeason(s, true);
+      }
+    });
+  }
+
+  recipientInput.addEventListener('input', () => {
+    currentRecipient = recipientInput.value.trim().slice(0, 28);
+    if (debounceTimer !== null) {
+      window.clearTimeout(debounceTimer);
+    }
+    debounceTimer = window.setTimeout(() => {
+      debounceTimer = null;
+      if (disposed) return;
+      const nextUrl = buildNoelAbsoluteUrl(
+        currentRecipient ? { to: currentRecipient } : undefined,
+      );
+      scene.updateQr(generateQrMatrix(nextUrl));
+    }, 220);
+  });
+
+  openNoelBtn.addEventListener('click', () => {
+    navigateTo('noel', { to: currentRecipient || DEFAULT_NOEL_TO });
+  });
+
+  openAdminBtn.addEventListener('click', () => {
+    navigateTo('admin');
+  });
+
+  toggleViewBtn.addEventListener('click', () => {
+    scene.toggleViewMode();
+  });
+
+  exportPngBtn.addEventListener('click', () => {
+    scene.exportPng();
+  });
+
+  hideUiBtn.addEventListener('click', () => {
+    setUiHidden(true);
+  });
+  restoreUiBtn.addEventListener('click', () => {
+    setUiHidden(false);
+  });
+
+  const onKeyDown = (e: KeyboardEvent): void => {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+    ) {
+      return;
+    }
+    if (e.key === 'h' || e.key === 'H') {
+      setUiHidden(!uiHidden);
+    } else if (e.key === 'Escape' && uiHidden) {
+      setUiHidden(false);
+    }
+  };
+  window.addEventListener('keydown', onKeyDown);
+
+  syncUiState();
+  updateProgressBars();
+
+  let rafId = 0;
+  let lastNow = performance.now();
+  const animate = (now: number): void => {
+    if (disposed) return;
+    rafId = requestAnimationFrame(animate);
+    const dtMs = Math.min(Math.max(0, now - lastNow), 100);
+    lastNow = now;
+
+    scene.update(dtMs / 1000);
+
+    cycleElapsedMs += dtMs;
+    if (cycleElapsedMs >= CYCLE_DURATION_MS) {
+      cycleElapsedMs -= CYCLE_DURATION_MS;
+      advanceSeason();
+    }
+
+    updateProgressBars();
+  };
+  rafId = requestAnimationFrame(animate);
+
+  return {
+    dispose(): void {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+      }
+      window.removeEventListener('keydown', onKeyDown);
+      scene.dispose();
+      container.innerHTML = '';
+    },
+  };
+}

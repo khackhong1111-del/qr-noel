@@ -1,0 +1,653 @@
+import { resolvePublicAsset } from '../router.ts';
+
+export type HandGesture = 'NONE' | 'FIST' | 'OPEN_PALM' | 'PINCH' | 'PEACE';
+
+export interface NormalizedLandmark {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface HandTrackingUpdate {
+  rawGesture: HandGesture;
+  gesture: HandGesture;
+  handDetected: boolean;
+  smoothX: number;
+  smoothY: number;
+  peaceTriggered: boolean;
+}
+
+export type HandStartResult =
+  | { ok: true; delegate: 'GPU' | 'CPU'; cameraLabel?: string }
+  | {
+      ok: false;
+      reason: 'insecure_context' | 'permission_denied' | 'no_camera' | 'camera_busy' | 'load_error';
+      detail?: string;
+    };
+
+export const VIRTUAL_CAMERA_RE =
+  /obs|virtual|snap|manycam|droidcam|iriun|splitcam|youcam|xsplit|ndi|e2esoft|ivcam/i;
+
+export function sortVideoInputsPhysicalFirst<T extends { label: string }>(devices: T[]): T[] {
+  const physical: T[] = [];
+  const virtual: T[] = [];
+  for (const dev of devices) {
+    if (VIRTUAL_CAMERA_RE.test(dev.label)) {
+      virtual.push(dev);
+    } else {
+      physical.push(dev);
+    }
+  }
+  return [...physical, ...virtual];
+}
+
+const LOCAL_MEDIAPIPE_WASM_URL = resolvePublicAsset('mediapipe/wasm');
+const CDN_MEDIAPIPE_WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm';
+const LOCAL_HAND_MODEL_URL = resolvePublicAsset('mediapipe/hand_landmarker.task');
+const CDN_HAND_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+const HAND_CONNECTIONS: Array<[number, number]> = [
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  [5, 9], [9, 10], [10, 11], [11, 12],
+  [9, 13], [13, 14], [14, 15], [15, 16],
+  [13, 17], [17, 18], [18, 19], [19, 20],
+  [0, 17],
+];
+
+function dist2D(a: NormalizedLandmark, b: NormalizedLandmark): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+export function classifyHandLandmarks(landmarks: NormalizedLandmark[]): HandGesture {
+  if (landmarks.length < 21) return 'NONE';
+
+  const wrist = landmarks[0];
+  const indexMcp = landmarks[5];
+  const middleMcp = landmarks[9];
+  const pinkyMcp = landmarks[17];
+  const palmSize = Math.max(0.05, dist2D(wrist, middleMcp));
+
+  const thumbTip = landmarks[4];
+  const thumbIp = landmarks[3];
+  const indexTip = landmarks[8];
+  const indexPip = landmarks[6];
+  const middleTip = landmarks[12];
+  const middlePip = landmarks[10];
+  const ringTip = landmarks[16];
+  const ringPip = landmarks[14];
+  const pinkyTip = landmarks[20];
+  const pinkyPip = landmarks[18];
+
+  const pinchRatio = dist2D(thumbTip, indexTip) / palmSize;
+  if (pinchRatio < 0.34) {
+    return 'PINCH';
+  }
+
+  const indexExt = dist2D(indexTip, wrist) > dist2D(indexPip, wrist) * 1.15;
+  const middleExt = dist2D(middleTip, wrist) > dist2D(middlePip, wrist) * 1.15;
+  const ringExt = dist2D(ringTip, wrist) > dist2D(ringPip, wrist) * 1.15;
+  const pinkyExt = dist2D(pinkyTip, wrist) > dist2D(pinkyPip, wrist) * 1.15;
+  const thumbExt = dist2D(thumbTip, pinkyMcp) > dist2D(thumbIp, pinkyMcp) * 1.12;
+
+  if (indexExt && middleExt && !ringExt && !pinkyExt) {
+    return 'PEACE';
+  }
+
+  const extCount = Number(indexExt) + Number(middleExt) + Number(ringExt) + Number(pinkyExt);
+  if (extCount >= 4 || (extCount >= 3 && thumbExt)) {
+    return 'OPEN_PALM';
+  }
+
+  const palmCenter: NormalizedLandmark = {
+    x: (wrist.x + indexMcp.x + middleMcp.x + pinkyMcp.x) * 0.25,
+    y: (wrist.y + indexMcp.y + middleMcp.y + pinkyMcp.y) * 0.25,
+    z: 0,
+  };
+  const avgTipDist =
+    (dist2D(indexTip, palmCenter) +
+      dist2D(middleTip, palmCenter) +
+      dist2D(ringTip, palmCenter) +
+      dist2D(pinkyTip, palmCenter)) /
+    4;
+  if (extCount === 0 && avgTipDist < palmSize * 1.25) {
+    return 'FIST';
+  }
+
+  return 'NONE';
+}
+
+export class GestureDebouncer {
+  private readonly alpha: number;
+  private readonly debounceMs: number;
+  private readonly peaceCooldownMs: number;
+
+  private smoothX = 0.5;
+  private smoothY = 0.5;
+  private initialized = false;
+  private candidateGesture: HandGesture = 'NONE';
+  private candidateSinceMs = 0;
+  private stableGesture: HandGesture = 'NONE';
+  private lastPeaceTriggerMs = -Infinity;
+
+  constructor(alpha = 0.22, debounceMs = 200, peaceCooldownMs = 1200) {
+    this.alpha = alpha;
+    this.debounceMs = debounceMs;
+    this.peaceCooldownMs = peaceCooldownMs;
+  }
+
+  public reset(): void {
+    this.initialized = false;
+    this.candidateGesture = 'NONE';
+    this.candidateSinceMs = 0;
+    this.stableGesture = 'NONE';
+  }
+
+  public update(
+    rawGesture: HandGesture,
+    rawX: number,
+    rawY: number,
+    handDetected: boolean,
+    nowMs: number,
+  ): HandTrackingUpdate {
+    if (handDetected) {
+      if (!this.initialized) {
+        this.smoothX = rawX;
+        this.smoothY = rawY;
+        this.initialized = true;
+      } else {
+        this.smoothX += (rawX - this.smoothX) * this.alpha;
+        this.smoothY += (rawY - this.smoothY) * this.alpha;
+      }
+    }
+
+    if (rawGesture !== this.candidateGesture) {
+      this.candidateGesture = rawGesture;
+      this.candidateSinceMs = nowMs;
+    }
+
+    const prevStable = this.stableGesture;
+    if (
+      rawGesture !== this.stableGesture &&
+      nowMs - this.candidateSinceMs >= this.debounceMs
+    ) {
+      this.stableGesture = rawGesture;
+    }
+
+    let peaceTriggered = false;
+    if (
+      this.stableGesture === 'PEACE' &&
+      prevStable !== 'PEACE' &&
+      nowMs - this.lastPeaceTriggerMs >= this.peaceCooldownMs
+    ) {
+      peaceTriggered = true;
+      this.lastPeaceTriggerMs = nowMs;
+    }
+
+    return {
+      rawGesture,
+      gesture: this.stableGesture,
+      handDetected,
+      smoothX: this.smoothX,
+      smoothY: this.smoothY,
+      peaceTriggered,
+    };
+  }
+}
+
+interface LandmarkerLike {
+  detectForVideo(
+    video: HTMLVideoElement,
+    timestampMs: number,
+  ): { landmarks: NormalizedLandmark[][] };
+  close(): void;
+}
+
+function describeCameraError(err: unknown): {
+  reason: 'permission_denied' | 'no_camera' | 'camera_busy';
+  detail: string;
+} {
+  const name = err instanceof Error ? err.name : 'CameraError';
+  const message = err instanceof Error ? err.message : String(err);
+  const detail = `${name}: ${message}`;
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return { reason: 'no_camera', detail };
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return { reason: 'camera_busy', detail };
+  }
+  return { reason: 'permission_denied', detail };
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function waitForVideoMetadata(video: HTMLVideoElement): Promise<void> {
+  if (video.readyState >= 1) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = (): void => {
+      video.removeEventListener('loadedmetadata', done);
+      video.removeEventListener('error', done);
+      resolve();
+    };
+    video.addEventListener('loadedmetadata', done);
+    video.addEventListener('error', done);
+    window.setTimeout(done, 2500);
+  });
+}
+
+async function createLandmarkerWithFallback(): Promise<{
+  landmarker: LandmarkerLike;
+  delegate: 'GPU' | 'CPU';
+}> {
+  const visionMod = await import('@mediapipe/tasks-vision');
+
+  const wasmCandidates = [LOCAL_MEDIAPIPE_WASM_URL, CDN_MEDIAPIPE_WASM_URL];
+  const modelCandidates = [LOCAL_HAND_MODEL_URL, CDN_HAND_MODEL_URL];
+  const delegates: Array<'GPU' | 'CPU'> = ['GPU', 'CPU'];
+
+  let lastErr: unknown = null;
+  for (const wasmUrl of wasmCandidates) {
+    let vision: Awaited<ReturnType<typeof visionMod.FilesetResolver.forVisionTasks>>;
+    try {
+      vision = await visionMod.FilesetResolver.forVisionTasks(wasmUrl);
+    } catch (err) {
+      lastErr = err;
+      console.warn('[HandTracker] Failed to load MediaPipe WASM from', wasmUrl, err);
+      continue;
+    }
+
+    for (const modelUrl of modelCandidates) {
+      for (const delegate of delegates) {
+        try {
+          const landmarker = await visionMod.HandLandmarker.createFromOptions(vision, {
+            baseOptions: { modelAssetPath: modelUrl, delegate },
+            runningMode: 'VIDEO',
+            numHands: 1,
+          });
+          return { landmarker, delegate };
+        } catch (err) {
+          lastErr = err;
+          console.warn(
+            `[HandTracker] HandLandmarker init failed (${modelUrl}, ${delegate}):`,
+            err,
+          );
+        }
+      }
+    }
+  }
+
+  throw lastErr ?? new Error('Failed to initialize HandLandmarker');
+}
+
+export class HandTracker {
+  private readonly previewCanvas: HTMLCanvasElement;
+  private readonly previewCtx: CanvasRenderingContext2D | null;
+  private readonly onUpdate: (update: HandTrackingUpdate) => void;
+  private readonly debouncer = new GestureDebouncer(0.22, 200, 1200);
+
+  private video: HTMLVideoElement | null = null;
+  private stream: MediaStream | null = null;
+  private landmarker: LandmarkerLike | null = null;
+  private rafId = 0;
+  private lastVideoTime = -1;
+  private lastTimestampMs = 0;
+  private starting = false;
+  private active = false;
+  private disposed = false;
+
+  constructor(previewCanvas: HTMLCanvasElement, onUpdate: (update: HandTrackingUpdate) => void) {
+    this.previewCanvas = previewCanvas;
+    this.previewCtx = previewCanvas.getContext('2d');
+    this.onUpdate = onUpdate;
+  }
+
+  public isActive(): boolean {
+    return this.active;
+  }
+
+  public async start(): Promise<HandStartResult> {
+    if (this.disposed) return { ok: false, reason: 'load_error', detail: 'Disposed' };
+    if (this.active) return { ok: true, delegate: 'GPU' };
+    if (this.starting) {
+      return { ok: false, reason: 'camera_busy', detail: 'Camera startup already in progress' };
+    }
+
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      return {
+        ok: false,
+        reason: 'insecure_context',
+        detail: `${window.location.protocol}//${window.location.host}`,
+      };
+    }
+
+    this.starting = true;
+    try {
+      // 1. Acquire webcam with Windows FrameServer-friendly sequence & deviceId fallback
+      const streamResult = await this.acquireCameraStream();
+      if (!streamResult.ok) {
+        return streamResult;
+      }
+      const stream = streamResult.stream;
+      const cameraLabel = stream.getVideoTracks()[0]?.label || undefined;
+
+      if (this.disposed) {
+        stream.getTracks().forEach((t) => t.stop());
+        return { ok: false, reason: 'load_error', detail: 'Disposed' };
+      }
+
+      // 2. Mount hidden <video> into DOM and play IMMEDIATELY so live preview starts before MediaPipe loads
+      const video = document.createElement('video');
+      video.srcObject = stream;
+      video.muted = true;
+      video.playsInline = true;
+      video.autoplay = true;
+      video.setAttribute('playsinline', '');
+      video.setAttribute('muted', '');
+      video.style.position = 'fixed';
+      video.style.width = '1px';
+      video.style.height = '1px';
+      video.style.opacity = '0.001';
+      video.style.pointerEvents = 'none';
+      video.style.left = '-9999px';
+      video.style.top = '-9999px';
+      document.body.appendChild(video);
+
+      await waitForVideoMetadata(video);
+      try {
+        await video.play();
+      } catch (playErr) {
+        const classified = describeCameraError(playErr);
+        console.warn('[HandTracker] video.play() failed:', classified.detail);
+        video.remove();
+        stream.getTracks().forEach((t) => t.stop());
+        return { ok: false, reason: classified.reason, detail: classified.detail };
+      }
+
+      this.stream = stream;
+      this.video = video;
+      this.lastVideoTime = -1;
+      this.lastTimestampMs = 0;
+      this.debouncer.reset();
+      this.active = true;
+      this.loop();
+
+      // 3. Load MediaPipe locally (/mediapipe/wasm + /mediapipe/hand_landmarker.task) with CDN fallback
+      try {
+        const { landmarker, delegate } = await createLandmarkerWithFallback();
+        if (this.disposed || !this.active) {
+          landmarker.close();
+          return { ok: false, reason: 'load_error', detail: 'Stopped during init' };
+        }
+        this.landmarker = landmarker;
+        return { ok: true, delegate, cameraLabel };
+      } catch (err) {
+        const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+        console.warn('[HandTracker] MediaPipe load failed:', detail);
+        this.stop();
+        return { ok: false, reason: 'load_error', detail };
+      }
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  private async openDeviceById(deviceId: string): Promise<MediaStream> {
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        video: {
+          deviceId: { exact: deviceId },
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+        },
+        audio: false,
+      });
+    } catch {
+      return navigator.mediaDevices.getUserMedia({
+        video: { deviceId: { exact: deviceId } },
+        audio: false,
+      });
+    }
+  }
+
+  private async listSortedVideoInputs(): Promise<MediaDeviceInfo[]> {
+    if (typeof navigator.mediaDevices.enumerateDevices !== 'function') {
+      return [];
+    }
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return sortVideoInputsPhysicalFirst(devices.filter((d) => d.kind === 'videoinput'));
+    } catch (enumErr) {
+      console.warn('[HandTracker] enumerateDevices failed:', enumErr);
+      return [];
+    }
+  }
+
+  private async acquireCameraStream(): Promise<
+    | { ok: true; stream: MediaStream }
+    | {
+        ok: false;
+        reason: 'permission_denied' | 'no_camera' | 'camera_busy';
+        detail: string;
+      }
+  > {
+    let lastErr: unknown = null;
+    const initialInputs = await this.listSortedVideoInputs();
+    const knownLabels = new Set<string>();
+    for (const d of initialInputs) {
+      if (d.label) knownLabels.add(d.label);
+    }
+
+    // Step 1: If a physical (non-virtual) webcam is already visible with permission, open it FIRST
+    for (const dev of initialInputs) {
+      if (!dev.deviceId || !dev.label || VIRTUAL_CAMERA_RE.test(dev.label)) continue;
+      try {
+        const stream = await this.openDeviceById(dev.deviceId);
+        return { ok: true, stream };
+      } catch (err) {
+        lastErr = err;
+        console.warn(`[HandTracker] Physical device ${dev.label} failed:`, err);
+      }
+    }
+
+    // Step 2: Acquire default webcam stream (native 640x480 first, then plain { video: true } after 350ms)
+    let acquired: MediaStream | null = null;
+    try {
+      acquired = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
+    } catch (err) {
+      lastErr = err;
+      console.warn('[HandTracker] 640x480 constraint failed, waiting 350ms for FrameServer:', err);
+      await delay(350);
+      if (this.disposed) {
+        return { ok: false, reason: 'camera_busy', detail: 'Disposed' };
+      }
+      try {
+        acquired = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      } catch (err2) {
+        lastErr = err2;
+        console.warn('[HandTracker] Plain { video: true } failed, trying enumerated devices:', err2);
+      }
+    }
+
+    // Step 3: If Edge handed us a virtual camera (e.g. OBS Virtual Camera), swap to a real physical webcam!
+    if (acquired) {
+      const trackLabel = acquired.getVideoTracks()[0]?.label ?? '';
+      if (VIRTUAL_CAMERA_RE.test(trackLabel)) {
+        const refreshed = await this.listSortedVideoInputs();
+        for (const d of refreshed) {
+          if (d.label) knownLabels.add(d.label);
+        }
+        const physicalCam = refreshed.find(
+          (d) => d.deviceId && !VIRTUAL_CAMERA_RE.test(d.label),
+        );
+        if (physicalCam) {
+          console.warn(
+            `[HandTracker] Skipping virtual camera "${trackLabel}", switching to "${physicalCam.label}".`,
+          );
+          acquired.getTracks().forEach((t) => t.stop());
+          await delay(200);
+          if (this.disposed) {
+            return { ok: false, reason: 'camera_busy', detail: 'Disposed' };
+          }
+          try {
+            const realStream = await this.openDeviceById(physicalCam.deviceId);
+            return { ok: true, stream: realStream };
+          } catch (swapErr) {
+            console.warn(
+              `[HandTracker] Failed to open physical camera "${physicalCam.label}", falling back to default:`,
+              swapErr,
+            );
+            try {
+              const fallbackStream = await navigator.mediaDevices.getUserMedia({
+                video: true,
+                audio: false,
+              });
+              return { ok: true, stream: fallbackStream };
+            } catch (fbErr) {
+              lastErr = fbErr;
+              acquired = null;
+            }
+          }
+        }
+      }
+      if (acquired) {
+        return { ok: true, stream: acquired };
+      }
+    }
+
+    // Step 4: Default failed (e.g. OBS Virtual Camera threw NotReadableError) -> try each device physical-first
+    const refreshedInputs = await this.listSortedVideoInputs();
+    for (const d of refreshedInputs) {
+      if (d.label) knownLabels.add(d.label);
+    }
+    for (const dev of refreshedInputs) {
+      if (!dev.deviceId) continue;
+      await delay(250);
+      if (this.disposed) {
+        return { ok: false, reason: 'camera_busy', detail: 'Disposed' };
+      }
+      try {
+        const stream = await this.openDeviceById(dev.deviceId);
+        return { ok: true, stream };
+      } catch (err) {
+        lastErr = err;
+        console.warn(`[HandTracker] Device ${dev.label || dev.deviceId} failed:`, err);
+      }
+    }
+
+    const classified = describeCameraError(lastErr);
+    const labelList = Array.from(knownLabels);
+    const labelSuffix = labelList.length > 0 ? ` | Cams: ${labelList.join(', ')}` : '';
+    const detail = `${classified.detail}${labelSuffix}`;
+    console.warn('[HandTracker] All camera attempts failed:', detail);
+    return { ok: false, reason: classified.reason, detail };
+  }
+
+  private loop = (): void => {
+    if (!this.active || this.disposed || !this.video) return;
+    this.rafId = requestAnimationFrame(this.loop);
+
+    const video = this.video;
+    if (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
+      return;
+    }
+
+    let handLandmarks: NormalizedLandmark[] | null = null;
+    if (this.landmarker && video.currentTime !== this.lastVideoTime) {
+      this.lastVideoTime = video.currentTime;
+      const nowMs = Math.max(this.lastTimestampMs + 1, Math.round(performance.now()));
+      this.lastTimestampMs = nowMs;
+      try {
+        const result = this.landmarker.detectForVideo(video, nowMs);
+        if (result.landmarks.length > 0 && result.landmarks[0].length >= 21) {
+          handLandmarks = result.landmarks[0];
+        }
+      } catch (err) {
+        console.warn('[HandTracker] detectForVideo error:', err);
+      }
+
+      if (handLandmarks) {
+        const rawGesture = classifyHandLandmarks(handLandmarks);
+        const palmX = 1 - (handLandmarks[0].x + handLandmarks[9].x) * 0.5;
+        const palmY = (handLandmarks[0].y + handLandmarks[9].y) * 0.5;
+        this.onUpdate(this.debouncer.update(rawGesture, palmX, palmY, true, nowMs));
+      } else {
+        this.onUpdate(this.debouncer.update('NONE', 0.5, 0.5, false, nowMs));
+      }
+    }
+
+    this.drawPreview(video, handLandmarks);
+  };
+
+  private drawPreview(video: HTMLVideoElement, landmarks: NormalizedLandmark[] | null): void {
+    const ctx = this.previewCtx;
+    if (!ctx) return;
+    const w = this.previewCanvas.width;
+    const h = this.previewCanvas.height;
+
+    ctx.save();
+    ctx.clearRect(0, 0, w, h);
+    ctx.translate(w, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(video, 0, 0, w, h);
+
+    if (landmarks) {
+      ctx.strokeStyle = 'rgba(255, 182, 214, 0.92)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (const [a, b] of HAND_CONNECTIONS) {
+        const pa = landmarks[a];
+        const pb = landmarks[b];
+        ctx.moveTo(pa.x * w, pa.y * h);
+        ctx.lineTo(pb.x * w, pb.y * h);
+      }
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      for (const pt of landmarks) {
+        ctx.beginPath();
+        ctx.arc(pt.x * w, pt.y * h, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  public stop(): void {
+    this.active = false;
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+    if (this.stream) {
+      this.stream.getTracks().forEach((t) => t.stop());
+      this.stream = null;
+    }
+    if (this.video) {
+      this.video.pause();
+      this.video.srcObject = null;
+      this.video.remove();
+      this.video = null;
+    }
+    if (this.landmarker) {
+      this.landmarker.close();
+      this.landmarker = null;
+    }
+    this.lastVideoTime = -1;
+    this.lastTimestampMs = 0;
+    this.debouncer.reset();
+    if (this.previewCtx) {
+      this.previewCtx.clearRect(0, 0, this.previewCanvas.width, this.previewCanvas.height);
+    }
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.stop();
+  }
+}
