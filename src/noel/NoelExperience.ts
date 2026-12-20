@@ -149,9 +149,9 @@ const BOKEH_VERTEX_SHADER = /* glsl */ `
 
     vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
     gl_PointSize = clamp(
-      aSize * uPixelRatio * (460.0 / max(10.0, -mvPos.z)),
-      18.0 * uPixelRatio,
-      92.0 * uPixelRatio
+      aSize * uPixelRatio * (300.0 / max(10.0, -mvPos.z)),
+      10.0 * uPixelRatio,
+      54.0 * uPixelRatio
     );
     gl_Position = projectionMatrix * mvPos;
   }
@@ -166,9 +166,9 @@ const BOKEH_FRAGMENT_SHADER = /* glsl */ `
     vec2 d = gl_PointCoord - 0.5;
     float r = length(d) * 2.0;
     if (r > 1.0) discard;
-    float disc = smoothstep(1.0, 0.22, r);
-    float rim = smoothstep(0.68, 0.88, r) * smoothstep(1.0, 0.88, r) * 0.45;
-    float shape = clamp(disc * 0.65 + rim, 0.0, 1.0);
+    float soft = exp(-r * r * 3.2);
+    float core = exp(-r * r * 8.5) * 0.35;
+    float shape = clamp(soft * 0.85 + core, 0.0, 1.0);
     gl_FragColor = vec4(vColor, shape * vAlpha);
   }
 `;
@@ -697,9 +697,9 @@ export class NoelExperience {
       positions[i * 3 + 1] = -4.8 + rand() * 13.6;
       positions[i * 3 + 2] = Math.sin(angle) * r;
 
-      sizes[i] = 1.6 + rand() * 2.8;
+      sizes[i] = 1.2 + rand() * 2.0;
       phases[i] = rand() * Math.PI * 2;
-      alphas[i] = 0.08 + rand() * 0.08;
+      alphas[i] = 0.06 + rand() * 0.06;
 
       const roll = rand();
       const c = roll < 0.55 ? amber : roll < 0.75 ? cream : roll < 0.9 ? crimson : emerald;
