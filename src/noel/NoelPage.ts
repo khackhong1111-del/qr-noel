@@ -205,6 +205,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
       onComplete: () => {
         if (!disposed) {
           phase2Active = true;
+          handTracker.setPaused(false);
           syncLockedPanels();
         }
       },
@@ -322,6 +323,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
         audio.playGiftOpenChime();
       }
     });
+    handTracker.setPaused(true);
     void handTracker.start().catch(() => {
       // Silently stay on touch/mouse fallback when camera is unavailable
     });

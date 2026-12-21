@@ -151,14 +151,14 @@ const SPARK_VERTEX_SHADER = /* glsl */ `
     );
 
     float lifeFade = smoothstep(0.0, 0.14, cycle) * pow(1.0 - cycle, 1.35);
-    float twinkle = 0.62 + 0.38 * sin(uTime * 4.4 + aPhase * 19.0);
+    float twinkle = 0.76 + 0.24 * sin(uTime * 1.85 + aPhase * 19.0);
     vAlpha = lifeFade * twinkle * uIntensity * uVisibility * mix(1.0, 0.28, uFocusDim);
     vHeat = 1.0 - cycle;
 
     vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
     gl_PointSize = clamp(
       aSize * uPixelRatio * (46.0 / max(5.0, -mvPos.z)),
-      1.35 * uPixelRatio,
+      1.65 * uPixelRatio,
       5.2 * uPixelRatio
     );
     gl_Position = projectionMatrix * mvPos;
@@ -380,6 +380,7 @@ function createWarmStudioEnvMap(renderer: THREE.WebGLRenderer): THREE.WebGLRende
 export class LuxuryGiftBox {
   public readonly group = new THREE.Group();
 
+  private readonly baseY: number;
   private readonly lidPivot = new THREE.Group();
   private readonly lidInner = new THREE.Group();
   private readonly giftPointLight: THREE.PointLight;
@@ -387,13 +388,13 @@ export class LuxuryGiftBox {
   private readonly envTarget: THREE.WebGLRenderTarget | null;
   private readonly velvetBumpTex: THREE.CanvasTexture | null;
 
-  private readonly velvetMat: THREE.MeshPhysicalMaterial;
-  private readonly goldMat: THREE.MeshPhysicalMaterial;
-  private readonly satinGoldMat: THREE.MeshPhysicalMaterial;
+  private readonly velvetMat: THREE.MeshStandardMaterial;
+  private readonly goldMat: THREE.MeshStandardMaterial;
+  private readonly satinGoldMat: THREE.MeshStandardMaterial;
   private readonly liningMat: THREE.MeshStandardMaterial;
   private readonly cushionMat: THREE.MeshStandardMaterial;
-  private readonly broochMat: THREE.MeshPhysicalMaterial;
-  private readonly opaqueMats: Array<THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial>;
+  private readonly broochMat: THREE.MeshStandardMaterial;
+  private readonly opaqueMats: THREE.MeshStandardMaterial[];
 
   private readonly shaftMat: THREE.ShaderMaterial;
   private readonly seamMat: THREE.ShaderMaterial;
@@ -416,7 +417,13 @@ export class LuxuryGiftBox {
   private rippleProgress = 0;
   private targetPointIntensity = 1.35;
 
-  constructor(renderer: THREE.WebGLRenderer, baseY: number, pixelRatio: number) {
+  constructor(
+    renderer: THREE.WebGLRenderer,
+    baseY: number,
+    pixelRatio: number,
+    isMobile = false,
+  ) {
+    this.baseY = baseY;
     this.group.position.set(0, baseY, 0);
     this.group.scale.setScalar(BOX_SCALE);
 
@@ -424,52 +431,92 @@ export class LuxuryGiftBox {
     this.velvetBumpTex = createVelvetBumpTexture();
     const envMap = this.envTarget ? this.envTarget.texture : null;
 
-    this.velvetMat = new THREE.MeshPhysicalMaterial({
-      color: 0x5c0e1b,
-      emissive: new THREE.Color(0x26060b),
-      emissiveIntensity: 0.25,
-      roughness: 0.72,
-      metalness: 0.04,
-      sheen: 1.0,
-      sheenRoughness: 0.42,
-      sheenColor: new THREE.Color(0xc84b62),
-      bumpMap: this.velvetBumpTex,
-      bumpScale: 0.012,
-      envMap,
-      envMapIntensity: 0.9,
-      transparent: false,
-      depthWrite: true,
-    });
+    // Mobile uses single-BRDF MeshStandardMaterial (keeping PMREM gold & velvet bumpMap) for locked 60 FPS
+    this.velvetMat = isMobile
+      ? new THREE.MeshStandardMaterial({
+          color: 0x5c0e1b,
+          emissive: new THREE.Color(0x26060b),
+          emissiveIntensity: 0.28,
+          roughness: 0.7,
+          metalness: 0.05,
+          bumpMap: this.velvetBumpTex,
+          bumpScale: 0.012,
+          envMap,
+          envMapIntensity: 0.9,
+          transparent: false,
+          depthWrite: true,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x5c0e1b,
+          emissive: new THREE.Color(0x26060b),
+          emissiveIntensity: 0.25,
+          roughness: 0.72,
+          metalness: 0.04,
+          sheen: 1.0,
+          sheenRoughness: 0.42,
+          sheenColor: new THREE.Color(0xc84b62),
+          bumpMap: this.velvetBumpTex,
+          bumpScale: 0.012,
+          envMap,
+          envMapIntensity: 0.9,
+          transparent: false,
+          depthWrite: true,
+        });
 
-    this.goldMat = new THREE.MeshPhysicalMaterial({
-      color: 0xf1cd78,
-      emissive: new THREE.Color(0x8f5b12),
-      emissiveIntensity: 0.26,
-      metalness: 0.92,
-      roughness: 0.18,
-      clearcoat: 0.45,
-      clearcoatRoughness: 0.15,
-      envMap,
-      envMapIntensity: 1.35,
-      transparent: false,
-      depthWrite: true,
-    });
+    this.goldMat = isMobile
+      ? new THREE.MeshStandardMaterial({
+          color: 0xf1cd78,
+          emissive: new THREE.Color(0x8f5b12),
+          emissiveIntensity: 0.26,
+          metalness: 0.92,
+          roughness: 0.2,
+          envMap,
+          envMapIntensity: 1.35,
+          transparent: false,
+          depthWrite: true,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0xf1cd78,
+          emissive: new THREE.Color(0x8f5b12),
+          emissiveIntensity: 0.26,
+          metalness: 0.92,
+          roughness: 0.18,
+          clearcoat: 0.45,
+          clearcoatRoughness: 0.15,
+          envMap,
+          envMapIntensity: 1.35,
+          transparent: false,
+          depthWrite: true,
+        });
 
-    this.satinGoldMat = new THREE.MeshPhysicalMaterial({
-      color: 0xf4d68c,
-      emissive: new THREE.Color(0x996416),
-      emissiveIntensity: 0.22,
-      metalness: 0.72,
-      roughness: 0.24,
-      sheen: 0.85,
-      sheenRoughness: 0.28,
-      sheenColor: new THREE.Color(0xfff0c8),
-      envMap,
-      envMapIntensity: 1.3,
-      side: THREE.DoubleSide,
-      transparent: false,
-      depthWrite: true,
-    });
+    this.satinGoldMat = isMobile
+      ? new THREE.MeshStandardMaterial({
+          color: 0xf4d68c,
+          emissive: new THREE.Color(0x996416),
+          emissiveIntensity: 0.22,
+          metalness: 0.74,
+          roughness: 0.25,
+          envMap,
+          envMapIntensity: 1.3,
+          side: THREE.DoubleSide,
+          transparent: false,
+          depthWrite: true,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0xf4d68c,
+          emissive: new THREE.Color(0x996416),
+          emissiveIntensity: 0.22,
+          metalness: 0.72,
+          roughness: 0.24,
+          sheen: 0.85,
+          sheenRoughness: 0.28,
+          sheenColor: new THREE.Color(0xfff0c8),
+          envMap,
+          envMapIntensity: 1.3,
+          side: THREE.DoubleSide,
+          transparent: false,
+          depthWrite: true,
+        });
 
     this.liningMat = new THREE.MeshStandardMaterial({
       color: 0xf7e1a8,
@@ -495,19 +542,31 @@ export class LuxuryGiftBox {
       depthWrite: true,
     });
 
-    this.broochMat = new THREE.MeshPhysicalMaterial({
-      color: 0xfff5db,
-      emissive: new THREE.Color(0xe6b85c),
-      emissiveIntensity: 0.45,
-      metalness: 0.95,
-      roughness: 0.05,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.02,
-      envMap,
-      envMapIntensity: 1.8,
-      transparent: false,
-      depthWrite: true,
-    });
+    this.broochMat = isMobile
+      ? new THREE.MeshStandardMaterial({
+          color: 0xfff5db,
+          emissive: new THREE.Color(0xe6b85c),
+          emissiveIntensity: 0.45,
+          metalness: 0.95,
+          roughness: 0.06,
+          envMap,
+          envMapIntensity: 1.7,
+          transparent: false,
+          depthWrite: true,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0xfff5db,
+          emissive: new THREE.Color(0xe6b85c),
+          emissiveIntensity: 0.45,
+          metalness: 0.95,
+          roughness: 0.05,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.02,
+          envMap,
+          envMapIntensity: 1.8,
+          transparent: false,
+          depthWrite: true,
+        });
 
     this.opaqueMats = [
       this.velvetMat,
@@ -593,8 +652,8 @@ export class LuxuryGiftBox {
     this.floorMesh.renderOrder = 1;
     this.group.add(this.floorMesh);
 
-    // 280 rising 24k gold micro-sparks spiraling out of the hollow chamber
-    const sparkBundle = this.buildRisingSparks(pixelRatio);
+    // Rising 24k gold micro-sparks spiraling out of the hollow chamber (140 mobile / 280 desktop)
+    const sparkBundle = this.buildRisingSparks(pixelRatio, isMobile ? 140 : SPARK_COUNT);
     this.sparkPoints = sparkBundle.points;
     this.sparkMat = sparkBundle.material;
     this.group.add(this.sparkPoints);
@@ -839,19 +898,22 @@ export class LuxuryGiftBox {
     brooch.rotation.set(0.28, Math.PI * 0.25, 0);
   }
 
-  private buildRisingSparks(pixelRatio: number): {
+  private buildRisingSparks(
+    pixelRatio: number,
+    sparkCount = SPARK_COUNT,
+  ): {
     points: THREE.Points;
     material: THREE.ShaderMaterial;
   } {
     const rand = seededRand(20261225);
-    const positions = new Float32Array(SPARK_COUNT * 3);
-    const phases = new Float32Array(SPARK_COUNT);
-    const radii = new Float32Array(SPARK_COUNT);
-    const speeds = new Float32Array(SPARK_COUNT);
-    const sizes = new Float32Array(SPARK_COUNT);
-    const angles = new Float32Array(SPARK_COUNT);
+    const positions = new Float32Array(sparkCount * 3);
+    const phases = new Float32Array(sparkCount);
+    const radii = new Float32Array(sparkCount);
+    const speeds = new Float32Array(sparkCount);
+    const sizes = new Float32Array(sparkCount);
+    const angles = new Float32Array(sparkCount);
 
-    for (let i = 0; i < SPARK_COUNT; i += 1) {
+    for (let i = 0; i < sparkCount; i += 1) {
       positions[i * 3] = 0;
       positions[i * 3 + 1] = 0.5;
       positions[i * 3 + 2] = 0;
@@ -954,18 +1016,10 @@ export class LuxuryGiftBox {
       k,
     );
 
-    const useTransparent = vis < 0.995;
-    const writeDepth = vis > 0.95;
-    for (const mat of this.opaqueMats) {
-      if (mat.transparent !== useTransparent) {
-        mat.transparent = useTransparent;
-        mat.needsUpdate = true;
-      }
-      mat.depthWrite = writeDepth;
-      mat.opacity = vis;
-    }
-
-    this.group.scale.setScalar(BOX_SCALE * (0.9 + 0.1 * vis));
+    // Keep solid PBR materials permanently opaque (zero shader recompiles!) and tuck cleanly into floor
+    const easedVis = easeInOutCubic(vis);
+    this.group.scale.setScalar(Math.max(0.001, BOX_SCALE * easedVis));
+    this.group.position.y = this.baseY - (1 - easedVis) * 0.48;
 
     this.shaftMat.uniforms.uTime.value = elapsedSec;
     this.shaftMat.uniforms.uIntensity.value = this.shaftIntensity;

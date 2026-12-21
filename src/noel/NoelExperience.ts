@@ -13,8 +13,12 @@ import {
 import { LuxuryGiftBox } from './LuxuryGiftBox.ts';
 import { PhotoGalaxy, type GalaxyMode } from './PhotoGalaxy.ts';
 
-const STAR_COUNT = 3600;
-const SNOW_COUNT = 860;
+const DESKTOP_HERO_COUNT = 24000;
+const MOBILE_HERO_COUNT = 14000;
+const DESKTOP_STAR_COUNT = 2600;
+const MOBILE_STAR_COUNT = 1800;
+const DESKTOP_SNOW_COUNT = 650;
+const MOBILE_SNOW_COUNT = 460;
 const BOKEH_COUNT = 64;
 const GIFT_BASE_Y = -3.85;
 const TREE_BASE_Y = -3.2;
@@ -56,13 +60,13 @@ const STAR_VERTEX_SHADER = /* glsl */ `
   varying vec3 vTint;
 
   void main() {
-    float twinkle = 0.45 + 0.55 * (0.5 + 0.5 * sin(uTime * 1.55 + aPhase));
+    float twinkle = 0.62 + 0.38 * (0.5 + 0.5 * sin(uTime * 0.95 + aPhase));
     vAlpha = twinkle;
     vTint = aTint;
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
     gl_PointSize = clamp(
       aSize * uPixelRatio * (68.0 / max(10.0, -mvPos.z)),
-      1.35 * uPixelRatio,
+      1.6 * uPixelRatio,
       4.6 * uPixelRatio
     );
     gl_Position = projectionMatrix * mvPos;
@@ -102,7 +106,7 @@ const SNOW_VERTEX_SHADER = /* glsl */ `
     pos.z += cos(uTime * 0.41 + aPhase * 1.3) * (aDrift * 0.65);
 
     float edgeFade = smoothstep(-8.5, -6.2, pos.y) * smoothstep(10.5, 8.2, pos.y);
-    float twinkle = 0.58 + 0.42 * sin(uTime * 2.1 + aPhase * 1.7);
+    float twinkle = 0.76 + 0.24 * sin(uTime * 1.05 + aPhase * 1.7);
     vAlpha = edgeFade * twinkle * mix(1.0, 0.3, uFocusDim);
 
     vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
@@ -264,7 +268,7 @@ const HERO_VERTEX_SHADER = /* glsl */ `
       float candleWave = 0.5 + 0.5 * sin(pos.y * 0.35 - uTime * 0.45 + aPhase * 0.2);
       baseCol = mix(pickSlotColor(aColorSlot), uCol2, candleWave * 0.22);
 
-      float twinkle = 0.68 + 0.32 * sin(uTime * 2.45 + aPhase * 2.1);
+      float twinkle = 0.78 + 0.22 * sin(uTime * 1.15 + aPhase * 2.1);
       float emerge = clamp(max(uGiftOpen * 0.68, spiralLocal) + uTreeForm * 0.24, 0.0, 1.0);
       float baseAlpha = mix(0.34, 0.72, aDim);
       alpha = emerge * baseAlpha * twinkle;
@@ -280,7 +284,7 @@ const HERO_VERTEX_SHADER = /* glsl */ `
       pos = mix(ribbonAlive, galStream, uGalaxyMix);
 
       baseCol = mix(uRibbonCol0, uRibbonCol1, 0.5 + 0.5 * sin(aPhase + uTime * 0.9));
-      float ribTwinkle = 0.78 + 0.22 * sin(uTime * 3.8 + aPhase);
+      float ribTwinkle = 0.85 + 0.15 * sin(uTime * 1.55 + aPhase);
       alpha = visible * mix(0.55, 0.78, ribTwinkle);
       alpha = max(alpha, uGalaxyMix * 0.55);
       boost = 1.18 + isHead * 0.65;
@@ -294,7 +298,7 @@ const HERO_VERTEX_SHADER = /* glsl */ `
       pos = mix(p, galHeart, uGalaxyMix);
 
       baseCol = mix(uHeartCol0, uHeartCol1, 0.5 + 0.5 * sin(aOrder * 6.2831 + uTime * 1.1));
-      float hTwinkle = 0.8 + 0.2 * sin(uTime * 3.2 + aPhase);
+      float hTwinkle = 0.86 + 0.14 * sin(uTime * 1.35 + aPhase);
       alpha = uHeartForm * mix(0.60, 0.82, hTwinkle);
       alpha = max(alpha, uGalaxyMix * 0.48);
       boost = 1.25;
@@ -310,7 +314,7 @@ const HERO_VERTEX_SHADER = /* glsl */ `
       float candleWave = 0.5 + 0.5 * sin(length(aTreePos.xz) * 0.65 - uTime * 0.65 + aPhase * 0.25);
       baseCol = mix(pickSlotColor(aColorSlot), uCol2, candleWave * 0.26);
 
-      float twinkle = 0.72 + 0.28 * sin(uTime * 2.1 + aPhase * 1.9);
+      float twinkle = 0.82 + 0.18 * sin(uTime * 1.1 + aPhase * 1.9);
       alpha = mix(0.32, 0.72, max(uTreeForm, uGalaxyMix)) * aDim * twinkle;
       boost = mix(0.95 + candleWave * 0.14, 0.85, uGalaxyMix);
     }
@@ -322,7 +326,7 @@ const HERO_VERTEX_SHADER = /* glsl */ `
     float focusBokeh = mix(1.0, 1.32, uFocusDim);
     gl_PointSize = clamp(
       aSize * focusBokeh * uPixelRatio * (52.0 / max(6.0, -mvPos.z)),
-      1.45 * uPixelRatio,
+      1.85 * uPixelRatio,
       6.2 * uPixelRatio
     );
     gl_Position = projectionMatrix * mvPos;
@@ -430,12 +434,14 @@ export class NoelExperience {
 
     const isMobile =
       window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768;
-    const heroCount = isMobile ? 18000 : 34000;
-    const pixelRatio = Math.min(window.devicePixelRatio, 2);
+    const heroCount = isMobile ? MOBILE_HERO_COUNT : DESKTOP_HERO_COUNT;
+    const starCount = isMobile ? MOBILE_STAR_COUNT : DESKTOP_STAR_COUNT;
+    const snowCount = isMobile ? MOBILE_SNOW_COUNT : DESKTOP_SNOW_COUNT;
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: false,
       powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(pixelRatio);
@@ -461,7 +467,12 @@ export class NoelExperience {
     const h = canvas.parentElement?.clientHeight || window.innerHeight;
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.44, 0.36, 0.68);
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5))),
+      0.40,
+      0.48,
+      0.62,
+    );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
 
@@ -470,7 +481,7 @@ export class NoelExperience {
     this.skyMat = skyBundle.material;
     this.scene.add(this.skyDome);
 
-    const starBundle = this.buildStarfield(pixelRatio);
+    const starBundle = this.buildStarfield(pixelRatio, starCount);
     this.starPoints = starBundle.points;
     this.starMat = starBundle.material;
     this.scene.add(this.starPoints);
@@ -480,7 +491,7 @@ export class NoelExperience {
     this.bokehMat = bokehBundle.material;
     this.scene.add(this.bokehPoints);
 
-    const snowBundle = this.buildSnowfall(pixelRatio);
+    const snowBundle = this.buildSnowfall(pixelRatio, snowCount);
     this.snowPoints = snowBundle.points;
     this.snowMat = snowBundle.material;
     this.scene.add(this.snowPoints);
@@ -490,7 +501,7 @@ export class NoelExperience {
     this.heroMat = heroBundle.material;
     this.scene.add(this.heroPoints);
 
-    this.giftBox = new LuxuryGiftBox(this.renderer, GIFT_BASE_Y, pixelRatio);
+    this.giftBox = new LuxuryGiftBox(this.renderer, GIFT_BASE_Y, pixelRatio, isMobile);
     this.scene.add(this.giftBox.group);
 
     this.spiralOrbMat = new THREE.MeshBasicMaterial({
@@ -587,15 +598,18 @@ export class NoelExperience {
     return { mesh: new THREE.Mesh(geom, material), material };
   }
 
-  private buildStarfield(pixelRatio: number): {
+  private buildStarfield(
+    pixelRatio: number,
+    starCount: number,
+  ): {
     points: THREE.Points;
     material: THREE.ShaderMaterial;
   } {
     const rand = seededRand(20261224);
-    const positions = new Float32Array(STAR_COUNT * 3);
-    const sizes = new Float32Array(STAR_COUNT);
-    const phases = new Float32Array(STAR_COUNT);
-    const tints = new Float32Array(STAR_COUNT * 3);
+    const positions = new Float32Array(starCount * 3);
+    const sizes = new Float32Array(starCount);
+    const phases = new Float32Array(starCount);
+    const tints = new Float32Array(starCount * 3);
 
     const tintPalette = [
       new THREE.Color('#fff2d2'),
@@ -603,7 +617,7 @@ export class NoelExperience {
       new THREE.Color('#d2e4ff'),
     ];
 
-    for (let i = 0; i < STAR_COUNT; i += 1) {
+    for (let i = 0; i < starCount; i += 1) {
       const r = 16 + rand() * 56;
       const theta = rand() * Math.PI * 2;
       const phi = Math.acos(2 * rand() - 1);
@@ -699,18 +713,21 @@ export class NoelExperience {
     return { points, material };
   }
 
-  private buildSnowfall(pixelRatio: number): {
+  private buildSnowfall(
+    pixelRatio: number,
+    snowCount: number,
+  ): {
     points: THREE.Points;
     material: THREE.ShaderMaterial;
   } {
     const rand = seededRand(8801225);
-    const positions = new Float32Array(SNOW_COUNT * 3);
-    const sizes = new Float32Array(SNOW_COUNT);
-    const phases = new Float32Array(SNOW_COUNT);
-    const speeds = new Float32Array(SNOW_COUNT);
-    const drifts = new Float32Array(SNOW_COUNT);
+    const positions = new Float32Array(snowCount * 3);
+    const sizes = new Float32Array(snowCount);
+    const phases = new Float32Array(snowCount);
+    const speeds = new Float32Array(snowCount);
+    const drifts = new Float32Array(snowCount);
 
-    for (let i = 0; i < SNOW_COUNT; i += 1) {
+    for (let i = 0; i < snowCount; i += 1) {
       positions[i * 3] = (rand() - 0.5) * 36.0;
       positions[i * 3 + 1] = -8.5 + rand() * 19.0;
       positions[i * 3 + 2] = -10.0 + rand() * 18.0;
@@ -1141,9 +1158,12 @@ export class NoelExperience {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
     this.composer.setSize(width, height);
-    this.bloomPass.setSize(width, height);
+    this.bloomPass.setSize(
+      Math.max(1, Math.floor(width * 0.5)),
+      Math.max(1, Math.floor(height * 0.5)),
+    );
 
-    const pr = Math.min(window.devicePixelRatio, 2);
+    const pr = Math.min(window.devicePixelRatio || 1, 1.5);
     this.renderer.setPixelRatio(pr);
     this.heroMat.uniforms.uPixelRatio.value = pr;
     this.starMat.uniforms.uPixelRatio.value = pr;

@@ -286,7 +286,8 @@ export class HandTracker {
   private readonly previewCanvas: HTMLCanvasElement | null;
   private readonly previewCtx: CanvasRenderingContext2D | null;
   private readonly onUpdate: (update: HandTrackingUpdate) => void;
-  private readonly debouncer = new GestureDebouncer(0.22, 200, 1200);
+  private readonly debouncer = new GestureDebouncer(0.22, 340, 1200);
+  private readonly detectIntervalMs: number;
 
   private video: HTMLVideoElement | null = null;
   private stream: MediaStream | null = null;
@@ -294,6 +295,8 @@ export class HandTracker {
   private rafId = 0;
   private lastVideoTime = -1;
   private lastTimestampMs = 0;
+  private lastDetectMs = 0;
+  private paused = false;
   private starting = false;
   private active = false;
   private disposed = false;
@@ -305,6 +308,18 @@ export class HandTracker {
     this.previewCanvas = previewCanvas;
     this.previewCtx = previewCanvas ? previewCanvas.getContext('2d') : null;
     this.onUpdate = onUpdate;
+    const isCoarseOrSmall =
+      typeof window !== 'undefined' &&
+      (Boolean(window.matchMedia?.('(pointer: coarse)').matches) || window.innerWidth < 768);
+    this.detectIntervalMs = isCoarseOrSmall ? 95 : 66;
+  }
+
+  public setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (paused) {
+      this.debouncer.reset();
+    }
   }
 
   public isActive(): boolean {
@@ -373,6 +388,7 @@ export class HandTracker {
       this.video = video;
       this.lastVideoTime = -1;
       this.lastTimestampMs = 0;
+      this.lastDetectMs = 0;
       this.debouncer.reset();
       this.active = true;
       this.loop();
@@ -561,26 +577,29 @@ export class HandTracker {
     }
 
     let handLandmarks: NormalizedLandmark[] | null = null;
-    if (this.landmarker && video.currentTime !== this.lastVideoTime) {
-      this.lastVideoTime = video.currentTime;
+    if (!this.paused && this.landmarker && video.currentTime !== this.lastVideoTime) {
       const nowMs = Math.max(this.lastTimestampMs + 1, Math.round(performance.now()));
-      this.lastTimestampMs = nowMs;
-      try {
-        const result = this.landmarker.detectForVideo(video, nowMs);
-        if (result.landmarks.length > 0 && result.landmarks[0].length >= 21) {
-          handLandmarks = result.landmarks[0];
+      if (nowMs - this.lastDetectMs >= this.detectIntervalMs) {
+        this.lastDetectMs = nowMs;
+        this.lastVideoTime = video.currentTime;
+        this.lastTimestampMs = nowMs;
+        try {
+          const result = this.landmarker.detectForVideo(video, nowMs);
+          if (result.landmarks.length > 0 && result.landmarks[0].length >= 21) {
+            handLandmarks = result.landmarks[0];
+          }
+        } catch (err) {
+          console.warn('[HandTracker] detectForVideo error:', err);
         }
-      } catch (err) {
-        console.warn('[HandTracker] detectForVideo error:', err);
-      }
 
-      if (handLandmarks) {
-        const rawGesture = classifyHandLandmarks(handLandmarks);
-        const palmX = 1 - (handLandmarks[0].x + handLandmarks[9].x) * 0.5;
-        const palmY = (handLandmarks[0].y + handLandmarks[9].y) * 0.5;
-        this.onUpdate(this.debouncer.update(rawGesture, palmX, palmY, true, nowMs));
-      } else {
-        this.onUpdate(this.debouncer.update('NONE', 0.5, 0.5, false, nowMs));
+        if (handLandmarks) {
+          const rawGesture = classifyHandLandmarks(handLandmarks);
+          const palmX = 1 - (handLandmarks[0].x + handLandmarks[9].x) * 0.5;
+          const palmY = (handLandmarks[0].y + handLandmarks[9].y) * 0.5;
+          this.onUpdate(this.debouncer.update(rawGesture, palmX, palmY, true, nowMs));
+        } else {
+          this.onUpdate(this.debouncer.update('NONE', 0.5, 0.5, false, nowMs));
+        }
       }
     }
 
@@ -645,6 +664,7 @@ export class HandTracker {
     }
     this.lastVideoTime = -1;
     this.lastTimestampMs = 0;
+    this.lastDetectMs = 0;
     this.debouncer.reset();
     if (this.previewCtx && this.previewCanvas) {
       this.previewCtx.clearRect(0, 0, this.previewCanvas.width, this.previewCanvas.height);
