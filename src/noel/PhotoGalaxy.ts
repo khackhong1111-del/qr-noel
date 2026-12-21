@@ -632,21 +632,26 @@ export class PhotoGalaxy {
   private readonly backGeom = new THREE.PlaneGeometry(CARD_INNER, CARD_INNER);
 
   private cards: PhotoCard[] = [];
+  private frameMeshes: THREE.Mesh[] = [];
   private textures: THREE.Texture[] = [];
   private backTextures: THREE.Texture[] = [];
   private objectUrls: string[] = [];
   private mode: GalaxyMode = 'tree';
   private focusedIndex = 0;
+  private hoveredIndex = -1;
   private wishUnlocked = false;
   private disposed = false;
 
-  // Scratch vectors & quaternions
+  // Scratch vectors, quaternions & raycaster (zero per-frame allocations)
   private readonly _targetPos = new THREE.Vector3();
   private readonly _forward = new THREE.Vector3();
   private readonly _right = new THREE.Vector3();
   private readonly _targetQuat = new THREE.Quaternion();
   private readonly _flipQuat = new THREE.Quaternion();
   private readonly _upAxis = new THREE.Vector3(0, 1, 0);
+  private readonly _raycaster = new THREE.Raycaster();
+  private readonly _ndc = new THREE.Vector2();
+  private readonly _proj = new THREE.Vector3();
 
   public async loadInitialPhotos(items: Array<string | PhotoItem>): Promise<void> {
     if (this.disposed) return;
@@ -782,8 +787,10 @@ export class PhotoGalaxy {
       tex.dispose();
     }
     this.cards = [];
+    this.frameMeshes = [];
     this.textures = [];
     this.backTextures = [];
+    this.hoveredIndex = -1;
   }
 
   private rebuildCards(prepared: PreparedCardData[]): void {
@@ -806,7 +813,9 @@ export class PhotoGalaxy {
         opacity: 1,
       });
       const frameMesh = new THREE.Mesh(this.frameGeom, frameMat);
+      frameMesh.userData.cardIndex = i;
       group.add(frameMesh);
+      this.frameMeshes.push(frameMesh);
 
       const photoMat = new THREE.MeshBasicMaterial({
         map: item.frontTexture,
@@ -863,16 +872,107 @@ export class PhotoGalaxy {
     if (mode !== 'focus') {
       this.wishUnlocked = false;
     }
+    if (mode !== 'galaxy') {
+      this.hoveredIndex = -1;
+    }
   }
 
   public getMode(): GalaxyMode {
     return this.mode;
   }
 
+  public pickCardAtNdc(
+    ndcX: number,
+    ndcY: number,
+    camera: THREE.Camera,
+    magnetRadius = 0.28,
+  ): number {
+    if (this.cards.length === 0 || this.frameMeshes.length === 0) return -1;
+
+    this._raycaster.setFromCamera(this._ndc.set(ndcX, ndcY), camera);
+    const hits = this._raycaster.intersectObjects(this.frameMeshes, false);
+    for (const hit of hits) {
+      const idx = hit.object.userData.cardIndex as number | undefined;
+      if (idx !== undefined && this.cards[idx]?.group.visible) {
+        return idx;
+      }
+    }
+
+    let bestIdx = -1;
+    let bestScore = magnetRadius;
+    for (let i = 0; i < this.cards.length; i += 1) {
+      const card = this.cards[i];
+      if (!card.group.visible) continue;
+      this._proj.copy(card.group.position).project(camera);
+      if (this._proj.z < -1 || this._proj.z > 1) continue;
+      const dist = Math.hypot(this._proj.x - ndcX, this._proj.y - ndcY);
+      const score = dist + (this._proj.z + 1) * 0.04;
+      if (dist <= magnetRadius && score < bestScore + 0.04) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  public updateAim(
+    camera: THREE.Camera,
+    pointerActive: boolean,
+    ndcX: number,
+    ndcY: number,
+  ): number {
+    if (this.mode !== 'galaxy') {
+      this.hoveredIndex = -1;
+      return -1;
+    }
+    this.hoveredIndex = pointerActive
+      ? this.pickCardAtNdc(ndcX, ndcY, camera, 0.28)
+      : this.pickCardAtNdc(0, 0, camera, 0.65);
+    return this.hoveredIndex;
+  }
+
+  public getHoveredIndex(): number {
+    return this.hoveredIndex;
+  }
+
+  public focusByIndex(index: number): number {
+    if (this.cards.length === 0) return 0;
+    const clamped = Math.max(0, Math.min(this.cards.length - 1, index));
+    this.focusedIndex = clamped;
+    this.mode = 'focus';
+    this.hoveredIndex = -1;
+    this.wishUnlocked = false;
+    return this.focusedIndex;
+  }
+
+  public focusAimedOrNearest(
+    camera: THREE.Camera,
+    pointerActive = false,
+    ndcX = 0,
+    ndcY = 0,
+  ): number {
+    if (this.cards.length === 0) return 0;
+    let chosen = -1;
+    if (pointerActive) {
+      chosen = this.pickCardAtNdc(ndcX, ndcY, camera, 0.34);
+    }
+    if (chosen < 0) {
+      chosen =
+        this.hoveredIndex >= 0
+          ? this.hoveredIndex
+          : this.pickCardAtNdc(0, 0, camera, 0.85);
+    }
+    if (chosen < 0) {
+      return this.focusNearest(camera);
+    }
+    return this.focusByIndex(chosen);
+  }
+
   public focusNext(): number {
     if (this.cards.length === 0) return 0;
     this.focusedIndex = (this.focusedIndex + 1) % this.cards.length;
     this.mode = 'focus';
+    this.hoveredIndex = -1;
     this.wishUnlocked = false;
     return this.focusedIndex;
   }
@@ -888,10 +988,7 @@ export class PhotoGalaxy {
         bestIdx = i;
       }
     }
-    this.focusedIndex = bestIdx;
-    this.mode = 'focus';
-    this.wishUnlocked = false;
-    return bestIdx;
+    return this.focusByIndex(bestIdx);
   }
 
   public toggleWishUnlock(camera?: THREE.Camera): boolean {
@@ -958,10 +1055,11 @@ export class PhotoGalaxy {
         const r = this.mode === 'focus' ? card.orbitRadius * 1.18 : card.orbitRadius;
         const y = card.baseY + Math.sin(time * 0.9 + card.bobPhase) * card.bobAmp;
         this._targetPos.set(Math.cos(a) * r, y, Math.sin(a) * r);
-        targetScale = this.mode === 'focus' ? 0.65 : 1.0;
-        targetFrameEmissive = this.mode === 'focus' ? 0.3 : 0.85;
+        const isHovered = this.mode === 'galaxy' && i === this.hoveredIndex;
+        targetScale = this.mode === 'focus' ? 0.65 : isHovered ? 1.18 : 1.0;
+        targetFrameEmissive = this.mode === 'focus' ? 0.3 : isHovered ? 1.38 : 0.78;
         targetOpacity = this.mode === 'focus' ? 0.38 : 0.96;
-        targetTint = this.mode === 'focus' ? 0.32 : PHOTO_CRISP_TINT;
+        targetTint = this.mode === 'focus' ? 0.32 : isHovered ? 0.64 : 0.5;
       }
 
       card.group.position.lerp(this._targetPos, isFocused ? kPos * 1.35 : kPos);

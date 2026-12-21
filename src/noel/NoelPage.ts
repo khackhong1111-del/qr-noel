@@ -3,7 +3,7 @@ import type { MountedPage } from '../home/HomePage.ts';
 import type { NoelRouteParams } from '../router.ts';
 import { AudioController } from './AudioController.ts';
 import { CinematicTimeline, type VisibleCodeLine } from './CinematicTimeline.ts';
-import { HandTracker, type HandGesture } from './HandTracker.ts';
+import { HandTracker } from './HandTracker.ts';
 import { NoelExperience } from './NoelExperience.ts';
 import { fetchPhotoManifest } from './PhotoGalaxy.ts';
 
@@ -104,7 +104,6 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
   let introStarted = false;
   let phase2Active = false;
   let lastCodeKey = '';
-  let lastStableGesture: HandGesture = 'NONE';
   let disposed = false;
 
   // Touch/mouse tap & long-press fallback state (zero visible UI)
@@ -228,9 +227,12 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
 
     if (!phase2Active) {
       experience.setHandOrbit(upd.smoothX, upd.smoothY, false);
-      lastStableGesture = upd.gesture;
+      experience.setHandPointer(0.5, 0.5, false);
       return;
     }
+
+    experience.setHandPointer(upd.pointerX, upd.pointerY, upd.pointerActive);
+    experience.setHandOrbit(upd.smoothX, upd.smoothY, upd.orbitActive);
 
     if (upd.peaceTriggered) {
       experience.nextChristmasMood();
@@ -242,39 +244,39 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
       if (unlocked) {
         audio.playWishUnlockChime();
       }
-      lastStableGesture = upd.gesture;
       return;
     }
 
     if (!upd.handDetected) {
       experience.setHandOrbit(upd.smoothX, upd.smoothY, false);
-      lastStableGesture = 'NONE';
+      experience.setHandPointer(0.5, 0.5, false);
+      return;
+    }
+
+    if (upd.selectTriggered) {
+      if (experience.getInteractiveMode() !== 'focus') {
+        experience.selectAimedPhoto();
+      } else {
+        experience.focusNextPhoto();
+      }
+      syncLockedPanels();
       return;
     }
 
     if (upd.gesture === 'FIST') {
-      experience.setHandOrbit(upd.smoothX, upd.smoothY, false);
       if (experience.getInteractiveMode() !== 'tree') {
         experience.setInteractiveMode('tree');
         syncLockedPanels();
       }
-    } else if (upd.gesture === 'OPEN_PALM') {
-      experience.setHandOrbit(upd.smoothX, upd.smoothY, true);
+    } else if (
+      upd.gesture === 'OPEN_PALM' &&
+      (!upd.pointerActive || experience.getInteractiveMode() === 'galaxy')
+    ) {
       if (experience.getInteractiveMode() !== 'galaxy') {
         experience.setInteractiveMode('galaxy');
         syncLockedPanels();
       }
-    } else if (upd.gesture === 'PINCH') {
-      experience.setHandOrbit(upd.smoothX, upd.smoothY, false);
-      if (lastStableGesture !== 'PINCH') {
-        experience.focusNextPhoto();
-        syncLockedPanels();
-      }
-    } else {
-      experience.setHandOrbit(upd.smoothX, upd.smoothY, false);
     }
-
-    lastStableGesture = upd.gesture;
   });
 
   const clearLongPress = (): void => {
@@ -324,6 +326,12 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
     if (duration >= 260 || drift >= 10) return;
 
     const mode = experience.getInteractiveMode();
+    if (mode === 'galaxy' && experience.focusPhotoAtClientPoint(e.clientX, e.clientY)) {
+      lastTapMs = 0;
+      syncLockedPanels();
+      return;
+    }
+
     if (lastTapMs > 0 && now - lastTapMs < 320) {
       if (singleTapTimer !== null) {
         window.clearTimeout(singleTapTimer);

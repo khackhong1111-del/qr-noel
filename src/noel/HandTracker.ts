@@ -1,6 +1,6 @@
 import { resolvePublicAsset } from '../router.ts';
 
-export type HandGesture = 'NONE' | 'FIST' | 'OPEN_PALM' | 'PINCH' | 'PEACE' | 'BINOCULARS';
+export type HandGesture = 'NONE' | 'FIST' | 'OPEN_PALM' | 'POINT' | 'PINCH' | 'PEACE' | 'BINOCULARS';
 
 export interface NormalizedLandmark {
   x: number;
@@ -8,14 +8,33 @@ export interface NormalizedLandmark {
   z: number;
 }
 
+export interface MultiHandFrame {
+  gesture: HandGesture;
+  handDetected: boolean;
+  handCount: number;
+  orbitActive: boolean;
+  orbitX: number;
+  orbitY: number;
+  pointerActive: boolean;
+  pointerX: number;
+  pointerY: number;
+  selectRaw: boolean;
+}
+
 export interface HandTrackingUpdate {
   rawGesture: HandGesture;
   gesture: HandGesture;
   handDetected: boolean;
+  handCount: number;
   smoothX: number;
   smoothY: number;
+  orbitActive: boolean;
+  pointerActive: boolean;
+  pointerX: number;
+  pointerY: number;
   peaceTriggered: boolean;
   binocularsTriggered: boolean;
+  selectTriggered: boolean;
 }
 
 export type HandStartResult =
@@ -96,6 +115,10 @@ export function classifyHandLandmarks(landmarks: NormalizedLandmark[]): HandGest
     return 'PEACE';
   }
 
+  if (indexExt && !middleExt && !ringExt && !pinkyExt) {
+    return 'POINT';
+  }
+
   const extCount = Number(indexExt) + Number(middleExt) + Number(ringExt) + Number(pinkyExt);
   if (extCount >= 4 || (extCount >= 3 && thumbExt)) {
     return 'OPEN_PALM';
@@ -155,10 +178,35 @@ export function isBinocularLensHand(landmarks: NormalizedLandmark[]): boolean {
   return extCount <= 1 && barrelGap < 0.85;
 }
 
-export function classifyMultiHandLandmarks(hands: NormalizedLandmark[][]): HandGesture {
-  const valid = hands.filter((h) => h.length >= 21);
-  if (valid.length === 0) return 'NONE';
+function mirroredPalmCenter(hand: NormalizedLandmark[]): [number, number] {
+  return [1 - (hand[0].x + hand[9].x) * 0.5, (hand[0].y + hand[9].y) * 0.5];
+}
 
+function mirroredPointerTip(hand: NormalizedLandmark[], gesture: HandGesture): [number, number] {
+  if (gesture === 'PINCH') {
+    return [1 - (hand[4].x + hand[8].x) * 0.5, (hand[4].y + hand[8].y) * 0.5];
+  }
+  return [1 - hand[8].x, hand[8].y];
+}
+
+export function analyzeMultiHandLandmarks(hands: NormalizedLandmark[][]): MultiHandFrame {
+  const valid = hands.filter((h) => h.length >= 21);
+  if (valid.length === 0) {
+    return {
+      gesture: 'NONE',
+      handDetected: false,
+      handCount: 0,
+      orbitActive: false,
+      orbitX: 0.5,
+      orbitY: 0.5,
+      pointerActive: false,
+      pointerX: 0.5,
+      pointerY: 0.5,
+      selectRaw: false,
+    };
+  }
+
+  // Priority 1: Two-hand binoculars unlocks/flips the wish card
   if (valid.length >= 2) {
     const h0 = valid[0];
     const h1 = valid[1];
@@ -170,28 +218,217 @@ export function classifyMultiHandLandmarks(hands: NormalizedLandmark[][]): HandG
       const dx = Math.abs(cx0 - cx1);
       const dy = Math.abs(cy0 - cy1);
       if (dx >= 0.08 && dx <= 0.78 && dy <= 0.30) {
-        return 'BINOCULARS';
+        return {
+          gesture: 'BINOCULARS',
+          handDetected: true,
+          handCount: valid.length,
+          orbitActive: false,
+          orbitX: 1 - (cx0 + cx1) * 0.5,
+          orbitY: (cy0 + cy1) * 0.5,
+          pointerActive: false,
+          pointerX: 0.5,
+          pointerY: 0.5,
+          selectRaw: false,
+        };
       }
     }
+
+    // Priority 2: Dual-hand split roles (order/handedness agnostic)
+    const g0 = classifyHandLandmarks(h0);
+    const g1 = classifyHandLandmarks(h1);
+
+    const orbitIdx = g0 === 'OPEN_PALM' ? 0 : g1 === 'OPEN_PALM' ? 1 : -1;
+    const pinchIdx = g0 === 'PINCH' ? 0 : g1 === 'PINCH' ? 1 : -1;
+    const pointIdx = g0 === 'POINT' ? 0 : g1 === 'POINT' ? 1 : -1;
+
+    if (orbitIdx >= 0 && pinchIdx >= 0 && pinchIdx !== orbitIdx) {
+      const [ox, oy] = mirroredPalmCenter(valid[orbitIdx]);
+      const [px, py] = mirroredPointerTip(valid[pinchIdx], 'PINCH');
+      return {
+        gesture: 'PINCH',
+        handDetected: true,
+        handCount: valid.length,
+        orbitActive: false, // steady camera during pinch selection
+        orbitX: ox,
+        orbitY: oy,
+        pointerActive: true,
+        pointerX: px,
+        pointerY: py,
+        selectRaw: true,
+      };
+    }
+
+    if (orbitIdx >= 0 && pointIdx >= 0 && pointIdx !== orbitIdx) {
+      const [ox, oy] = mirroredPalmCenter(valid[orbitIdx]);
+      const [px, py] = mirroredPointerTip(valid[pointIdx], 'POINT');
+      return {
+        gesture: 'OPEN_PALM',
+        handDetected: true,
+        handCount: valid.length,
+        orbitActive: true,
+        orbitX: ox,
+        orbitY: oy,
+        pointerActive: true,
+        pointerX: px,
+        pointerY: py,
+        selectRaw: false,
+      };
+    }
+
+    if (pinchIdx >= 0) {
+      const [px, py] = mirroredPointerTip(valid[pinchIdx], 'PINCH');
+      return {
+        gesture: 'PINCH',
+        handDetected: true,
+        handCount: valid.length,
+        orbitActive: false,
+        orbitX: px,
+        orbitY: py,
+        pointerActive: true,
+        pointerX: px,
+        pointerY: py,
+        selectRaw: true,
+      };
+    }
+
+    if (pointIdx >= 0) {
+      const [px, py] = mirroredPointerTip(valid[pointIdx], 'POINT');
+      return {
+        gesture: 'POINT',
+        handDetected: true,
+        handCount: valid.length,
+        orbitActive: false,
+        orbitX: px,
+        orbitY: py,
+        pointerActive: true,
+        pointerX: px,
+        pointerY: py,
+        selectRaw: false,
+      };
+    }
+
+    if (orbitIdx >= 0) {
+      const [ox, oy] = mirroredPalmCenter(valid[orbitIdx]);
+      return {
+        gesture: 'OPEN_PALM',
+        handDetected: true,
+        handCount: valid.length,
+        orbitActive: true,
+        orbitX: ox,
+        orbitY: oy,
+        pointerActive: false,
+        pointerX: 0.5,
+        pointerY: 0.5,
+        selectRaw: false,
+      };
+    }
+
+    const [cx, cy] = mirroredPalmCenter(h0);
+    return {
+      gesture: g0,
+      handDetected: true,
+      handCount: valid.length,
+      orbitActive: false,
+      orbitX: cx,
+      orbitY: cy,
+      pointerActive: false,
+      pointerX: 0.5,
+      pointerY: 0.5,
+      selectRaw: false,
+    };
   }
 
-  return classifyHandLandmarks(valid[0]);
+  // Priority 3: Single hand
+  const h0 = valid[0];
+  const g0 = classifyHandLandmarks(h0);
+  const [ox, oy] = mirroredPalmCenter(h0);
+  if (g0 === 'OPEN_PALM') {
+    return {
+      gesture: 'OPEN_PALM',
+      handDetected: true,
+      handCount: 1,
+      orbitActive: true,
+      orbitX: ox,
+      orbitY: oy,
+      pointerActive: false,
+      pointerX: 0.5,
+      pointerY: 0.5,
+      selectRaw: false,
+    };
+  }
+  if (g0 === 'POINT') {
+    const [px, py] = mirroredPointerTip(h0, 'POINT');
+    return {
+      gesture: 'POINT',
+      handDetected: true,
+      handCount: 1,
+      orbitActive: false,
+      orbitX: ox,
+      orbitY: oy,
+      pointerActive: true,
+      pointerX: px,
+      pointerY: py,
+      selectRaw: false,
+    };
+  }
+  if (g0 === 'PINCH') {
+    const [px, py] = mirroredPointerTip(h0, 'PINCH');
+    return {
+      gesture: 'PINCH',
+      handDetected: true,
+      handCount: 1,
+      orbitActive: false,
+      orbitX: ox,
+      orbitY: oy,
+      pointerActive: true,
+      pointerX: px,
+      pointerY: py,
+      selectRaw: true,
+    };
+  }
+  return {
+    gesture: g0,
+    handDetected: true,
+    handCount: 1,
+    orbitActive: false,
+    orbitX: ox,
+    orbitY: oy,
+    pointerActive: false,
+    pointerX: 0.5,
+    pointerY: 0.5,
+    selectRaw: false,
+  };
+}
+
+export function classifyMultiHandLandmarks(hands: NormalizedLandmark[][]): HandGesture {
+  return analyzeMultiHandLandmarks(hands).gesture;
 }
 
 export class GestureDebouncer {
   private readonly alpha: number;
+  private readonly pointerAlpha = 0.3;
   private readonly debounceMs: number;
   private readonly peaceCooldownMs: number;
   private readonly binocularsCooldownMs: number;
+  private readonly selectDebounceMs = 220;
+  private readonly selectCooldownMs = 900;
 
   private smoothX = 0.5;
   private smoothY = 0.5;
   private initialized = false;
+  private smoothPtrX = 0.5;
+  private smoothPtrY = 0.5;
+  private ptrInitialized = false;
+
   private candidateGesture: HandGesture = 'NONE';
   private candidateSinceMs = 0;
   private stableGesture: HandGesture = 'NONE';
   private lastPeaceTriggerMs = -Infinity;
   private lastBinocularsTriggerMs = -Infinity;
+
+  private selectCandidateSinceMs = -1;
+  private selectStable = false;
+  private lastSelectTriggerMs = -Infinity;
 
   constructor(
     alpha = 0.22,
@@ -207,40 +444,50 @@ export class GestureDebouncer {
 
   public reset(): void {
     this.initialized = false;
+    this.ptrInitialized = false;
     this.candidateGesture = 'NONE';
     this.candidateSinceMs = 0;
     this.stableGesture = 'NONE';
+    this.selectCandidateSinceMs = -1;
+    this.selectStable = false;
   }
 
-  public update(
-    rawGesture: HandGesture,
-    rawX: number,
-    rawY: number,
-    handDetected: boolean,
-    nowMs: number,
-  ): HandTrackingUpdate {
-    if (handDetected) {
+  public updateFrame(frame: MultiHandFrame, nowMs: number): HandTrackingUpdate {
+    if (frame.handDetected) {
       if (!this.initialized) {
-        this.smoothX = rawX;
-        this.smoothY = rawY;
+        this.smoothX = frame.orbitX;
+        this.smoothY = frame.orbitY;
         this.initialized = true;
       } else {
-        this.smoothX += (rawX - this.smoothX) * this.alpha;
-        this.smoothY += (rawY - this.smoothY) * this.alpha;
+        this.smoothX += (frame.orbitX - this.smoothX) * this.alpha;
+        this.smoothY += (frame.orbitY - this.smoothY) * this.alpha;
       }
     }
 
-    if (rawGesture !== this.candidateGesture) {
-      this.candidateGesture = rawGesture;
+    if (frame.pointerActive) {
+      if (!this.ptrInitialized) {
+        this.smoothPtrX = frame.pointerX;
+        this.smoothPtrY = frame.pointerY;
+        this.ptrInitialized = true;
+      } else {
+        this.smoothPtrX += (frame.pointerX - this.smoothPtrX) * this.pointerAlpha;
+        this.smoothPtrY += (frame.pointerY - this.smoothPtrY) * this.pointerAlpha;
+      }
+    } else {
+      this.ptrInitialized = false;
+    }
+
+    if (frame.gesture !== this.candidateGesture) {
+      this.candidateGesture = frame.gesture;
       this.candidateSinceMs = nowMs;
     }
 
     const prevStable = this.stableGesture;
     if (
-      rawGesture !== this.stableGesture &&
+      frame.gesture !== this.stableGesture &&
       nowMs - this.candidateSinceMs >= this.debounceMs
     ) {
-      this.stableGesture = rawGesture;
+      this.stableGesture = frame.gesture;
     }
 
     let peaceTriggered = false;
@@ -263,15 +510,63 @@ export class GestureDebouncer {
       this.lastBinocularsTriggerMs = nowMs;
     }
 
+    // Independent crisp debouncer for PINCH selection (works while the other hand orbits!)
+    let selectTriggered = false;
+    if (frame.selectRaw) {
+      if (this.selectCandidateSinceMs < 0) {
+        this.selectCandidateSinceMs = nowMs;
+      }
+      if (!this.selectStable && nowMs - this.selectCandidateSinceMs >= this.selectDebounceMs) {
+        this.selectStable = true;
+        if (nowMs - this.lastSelectTriggerMs >= this.selectCooldownMs) {
+          selectTriggered = true;
+          this.lastSelectTriggerMs = nowMs;
+        }
+      }
+    } else {
+      this.selectCandidateSinceMs = -1;
+      this.selectStable = false;
+    }
+
     return {
-      rawGesture,
+      rawGesture: frame.gesture,
       gesture: this.stableGesture,
-      handDetected,
+      handDetected: frame.handDetected,
+      handCount: frame.handCount,
       smoothX: this.smoothX,
       smoothY: this.smoothY,
+      orbitActive: frame.orbitActive,
+      pointerActive: frame.pointerActive,
+      pointerX: this.smoothPtrX,
+      pointerY: this.smoothPtrY,
       peaceTriggered,
       binocularsTriggered,
+      selectTriggered,
     };
+  }
+
+  public update(
+    rawGesture: HandGesture,
+    rawX: number,
+    rawY: number,
+    handDetected: boolean,
+    nowMs: number,
+  ): HandTrackingUpdate {
+    return this.updateFrame(
+      {
+        gesture: rawGesture,
+        handDetected,
+        handCount: handDetected ? 1 : 0,
+        orbitActive: rawGesture === 'OPEN_PALM',
+        orbitX: rawX,
+        orbitY: rawY,
+        pointerActive: rawGesture === 'POINT' || rawGesture === 'PINCH',
+        pointerX: rawX,
+        pointerY: rawY,
+        selectRaw: rawGesture === 'PINCH',
+      },
+      nowMs,
+    );
   }
 }
 
@@ -673,25 +968,8 @@ export class HandTracker {
           console.warn('[HandTracker] detectForVideo error:', err);
         }
 
-        if (validHands.length > 0) {
-          const rawGesture = classifyMultiHandLandmarks(validHands);
-          let palmX: number;
-          let palmY: number;
-          if (validHands.length >= 2) {
-            const cx0 = (validHands[0][0].x + validHands[0][9].x) * 0.5;
-            const cy0 = (validHands[0][0].y + validHands[0][9].y) * 0.5;
-            const cx1 = (validHands[1][0].x + validHands[1][9].x) * 0.5;
-            const cy1 = (validHands[1][0].y + validHands[1][9].y) * 0.5;
-            palmX = 1 - (cx0 + cx1) * 0.5;
-            palmY = (cy0 + cy1) * 0.5;
-          } else {
-            palmX = 1 - (validHands[0][0].x + validHands[0][9].x) * 0.5;
-            palmY = (validHands[0][0].y + validHands[0][9].y) * 0.5;
-          }
-          this.onUpdate(this.debouncer.update(rawGesture, palmX, palmY, true, nowMs));
-        } else {
-          this.onUpdate(this.debouncer.update('NONE', 0.5, 0.5, false, nowMs));
-        }
+        const frame = analyzeMultiHandLandmarks(validHands);
+        this.onUpdate(this.debouncer.updateFrame(frame, nowMs));
       }
     }
 
