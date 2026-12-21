@@ -100,6 +100,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
   const greetingPanel = requireChild<HTMLElement>(container, '#noel-greeting-panel');
 
   const experience = new NoelExperience(canvas, params.theme);
+  experience.setOnAutoFocus(() => syncLockedPanels());
   const audio = new AudioController();
   let introStarted = false;
   let phase2Active = false;
@@ -228,10 +229,12 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
     if (!phase2Active) {
       experience.setHandOrbit(upd.smoothX, upd.smoothY, false);
       experience.setOrbitSlowdown(false);
+      experience.clearDualPointAim();
       return;
     }
 
     experience.setOrbitSlowdown(upd.pointerActive);
+    experience.setDualPointAim(upd.pointerX, upd.pointerY, upd.dualPointActive);
     experience.setHandOrbit(upd.smoothX, upd.smoothY, upd.orbitActive);
 
     if (upd.peaceTriggered) {
@@ -250,6 +253,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
     if (!upd.handDetected) {
       experience.setHandOrbit(upd.smoothX, upd.smoothY, false);
       experience.setOrbitSlowdown(false);
+      experience.setDualPointAim(0.5, 0.5, false);
       return;
     }
 
@@ -270,7 +274,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
       }
     } else if (
       upd.gesture === 'OPEN_PALM' &&
-      (!upd.pointerActive || experience.getInteractiveMode() === 'galaxy')
+      (!upd.pointerActive || experience.getInteractiveMode() === 'tree')
     ) {
       if (experience.getInteractiveMode() !== 'galaxy') {
         experience.setInteractiveMode('galaxy');
@@ -456,6 +460,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
       window.removeEventListener('keydown', onKeyDown);
       handTracker.dispose();
       audio.dispose();
+      experience.setOnAutoFocus(null);
       experience.dispose();
       container.innerHTML = '';
     },

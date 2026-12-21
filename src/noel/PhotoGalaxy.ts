@@ -639,6 +639,7 @@ export class PhotoGalaxy {
   private mode: GalaxyMode = 'tree';
   private focusedIndex = 0;
   private hoveredIndex = -1;
+  private dwellProgress = 0;
   private wishUnlocked = false;
   private disposed = false;
 
@@ -874,7 +875,12 @@ export class PhotoGalaxy {
     }
     if (mode !== 'galaxy') {
       this.hoveredIndex = -1;
+      this.dwellProgress = 0;
     }
+  }
+
+  public setDwellProgress(progress: number): void {
+    this.dwellProgress = THREE.MathUtils.clamp(progress, 0, 1);
   }
 
   public getMode(): GalaxyMode {
@@ -915,11 +921,21 @@ export class PhotoGalaxy {
     return bestIdx;
   }
 
-  public updateCenterSpotlight(camera: THREE.Camera): number {
+  public updateSpotlight(
+    camera: THREE.Camera,
+    aimActive = false,
+    aimNdcX = 0,
+    aimNdcY = 0,
+  ): number {
     if (this.mode !== 'galaxy' || this.cards.length === 0) {
       this.hoveredIndex = -1;
       return -1;
     }
+
+    const targetX = aimActive ? aimNdcX : 0;
+    const targetY = aimActive ? aimNdcY : 0;
+    const maxDist = aimActive ? 1.45 : 0.72;
+    const depthWeight = aimActive ? 0.10 : 0.14;
 
     let bestIdx = -1;
     let bestScore = Infinity;
@@ -928,11 +944,11 @@ export class PhotoGalaxy {
       if (!card.group.visible) continue;
       this._proj.copy(card.group.position).project(camera);
       if (this._proj.z < -1 || this._proj.z > 1) continue;
-      const rawDist = Math.hypot(this._proj.x, this._proj.y);
-      if (rawDist > 0.72) continue;
+      const rawDist = Math.hypot(this._proj.x - targetX, this._proj.y - targetY);
+      if (rawDist > maxDist) continue;
       const score =
         rawDist +
-        (this._proj.z + 1) * 0.14 -
+        (this._proj.z + 1) * depthWeight -
         (i === this.hoveredIndex ? 0.09 : 0);
       if (score < bestScore) {
         bestScore = score;
@@ -942,6 +958,10 @@ export class PhotoGalaxy {
 
     this.hoveredIndex = bestIdx;
     return bestIdx;
+  }
+
+  public updateCenterSpotlight(camera: THREE.Camera): number {
+    return this.updateSpotlight(camera, false, 0, 0);
   }
 
   public getHoveredIndex(): number {
@@ -954,6 +974,7 @@ export class PhotoGalaxy {
     this.focusedIndex = clamped;
     this.mode = 'focus';
     this.hoveredIndex = -1;
+    this.dwellProgress = 0;
     this.wishUnlocked = false;
     return this.focusedIndex;
   }
@@ -975,6 +996,7 @@ export class PhotoGalaxy {
     this.focusedIndex = (this.focusedIndex + 1) % this.cards.length;
     this.mode = 'focus';
     this.hoveredIndex = -1;
+    this.dwellProgress = 0;
     this.wishUnlocked = false;
     return this.focusedIndex;
   }
@@ -1058,10 +1080,11 @@ export class PhotoGalaxy {
         const y = card.baseY + Math.sin(time * 0.9 + card.bobPhase) * card.bobAmp;
         this._targetPos.set(Math.cos(a) * r, y, Math.sin(a) * r);
         const isHovered = this.mode === 'galaxy' && i === this.hoveredIndex;
-        targetScale = this.mode === 'focus' ? 0.65 : isHovered ? 1.22 : 0.96;
-        targetFrameEmissive = this.mode === 'focus' ? 0.3 : isHovered ? 1.42 : 0.68;
+        const dwell = isHovered ? this.dwellProgress : 0;
+        targetScale = this.mode === 'focus' ? 0.65 : isHovered ? 1.22 + dwell * 0.14 : 0.96;
+        targetFrameEmissive = this.mode === 'focus' ? 0.3 : isHovered ? 1.42 + dwell * 0.36 : 0.68;
         targetOpacity = this.mode === 'focus' ? 0.38 : 0.96;
-        targetTint = this.mode === 'focus' ? 0.32 : isHovered ? 0.65 : 0.45;
+        targetTint = this.mode === 'focus' ? 0.32 : isHovered ? 0.65 + dwell * 0.03 : 0.45;
       }
 
       card.group.position.lerp(this._targetPos, isFocused ? kPos * 1.35 : kPos);

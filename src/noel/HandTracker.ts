@@ -16,6 +16,7 @@ export interface MultiHandFrame {
   orbitX: number;
   orbitY: number;
   pointerActive: boolean;
+  dualPointActive: boolean;
   pointerX: number;
   pointerY: number;
   selectRaw: boolean;
@@ -30,6 +31,7 @@ export interface HandTrackingUpdate {
   smoothY: number;
   orbitActive: boolean;
   pointerActive: boolean;
+  dualPointActive: boolean;
   pointerX: number;
   pointerY: number;
   peaceTriggered: boolean;
@@ -178,6 +180,23 @@ export function isBinocularLensHand(landmarks: NormalizedLandmark[]): boolean {
   return extCount <= 1 && barrelGap < 0.85;
 }
 
+function isOpenishPalm(landmarks: NormalizedLandmark[]): boolean {
+  if (landmarks.length < 21) return false;
+
+  const wrist = landmarks[0];
+  const middleMcp = landmarks[9];
+  const palmSize = Math.max(0.05, dist2D(wrist, middleMcp));
+  const pinchRatio = dist2D(landmarks[4], landmarks[8]) / palmSize;
+  if (pinchRatio < 0.34) return false;
+
+  const indexExt = dist2D(landmarks[8], wrist) > dist2D(landmarks[6], wrist) * 1.15;
+  const middleExt = dist2D(landmarks[12], wrist) > dist2D(landmarks[10], wrist) * 1.15;
+  const ringExt = dist2D(landmarks[16], wrist) > dist2D(landmarks[14], wrist) * 1.15;
+  const pinkyExt = dist2D(landmarks[20], wrist) > dist2D(landmarks[18], wrist) * 1.15;
+  const extCount = Number(indexExt) + Number(middleExt) + Number(ringExt) + Number(pinkyExt);
+  return extCount >= 3;
+}
+
 function mirroredPalmCenter(hand: NormalizedLandmark[]): [number, number] {
   return [1 - (hand[0].x + hand[9].x) * 0.5, (hand[0].y + hand[9].y) * 0.5];
 }
@@ -187,6 +206,22 @@ function mirroredPointerTip(hand: NormalizedLandmark[], gesture: HandGesture): [
     return [1 - (hand[4].x + hand[8].x) * 0.5, (hand[4].y + hand[8].y) * 0.5];
   }
   return [1 - hand[8].x, hand[8].y];
+}
+
+function clampAim(value: number): number {
+  return Math.min(0.98, Math.max(0.02, value));
+}
+
+function mirroredPointAim(hand: NormalizedLandmark[]): [number, number] {
+  const palmSize = Math.max(0.05, dist2D(hand[0], hand[9]));
+  const tipX = 1 - hand[8].x;
+  const tipY = hand[8].y;
+  const remappedX = (tipX - 0.16) / 0.68;
+  const remappedY = (tipY - 0.16) / 0.68;
+  const dirX = ((1 - hand[8].x) - (1 - hand[5].x)) / palmSize;
+  const rawDirY = (hand[8].y - hand[5].y) / palmSize;
+  const dirY = rawDirY > 0.15 ? rawDirY : rawDirY < -1.15 ? (rawDirY + 1.15) * 0.5 : 0;
+  return [clampAim(remappedX + dirX * 0.40), clampAim(remappedY + dirY * 0.16)];
 }
 
 export function analyzeMultiHandLandmarks(hands: NormalizedLandmark[][]): MultiHandFrame {
@@ -200,6 +235,7 @@ export function analyzeMultiHandLandmarks(hands: NormalizedLandmark[][]): MultiH
       orbitX: 0.5,
       orbitY: 0.5,
       pointerActive: false,
+      dualPointActive: false,
       pointerX: 0.5,
       pointerY: 0.5,
       selectRaw: false,
@@ -226,6 +262,7 @@ export function analyzeMultiHandLandmarks(hands: NormalizedLandmark[][]): MultiH
           orbitX: 1 - (cx0 + cx1) * 0.5,
           orbitY: (cy0 + cy1) * 0.5,
           pointerActive: false,
+          dualPointActive: false,
           pointerX: 0.5,
           pointerY: 0.5,
           selectRaw: false,
@@ -252,27 +289,33 @@ export function analyzeMultiHandLandmarks(hands: NormalizedLandmark[][]): MultiH
         orbitX: ox,
         orbitY: oy,
         pointerActive: true,
+        dualPointActive: false,
         pointerX: px,
         pointerY: py,
         selectRaw: true,
       };
     }
 
-    if (orbitIdx >= 0 && pointIdx >= 0 && pointIdx !== orbitIdx) {
-      const [ox, oy] = mirroredPalmCenter(valid[orbitIdx]);
-      const [px, py] = mirroredPointerTip(valid[pointIdx], 'POINT');
-      return {
-        gesture: 'OPEN_PALM',
-        handDetected: true,
-        handCount: valid.length,
-        orbitActive: true,
-        orbitX: ox,
-        orbitY: oy,
-        pointerActive: true,
-        pointerX: px,
-        pointerY: py,
-        selectRaw: false,
-      };
+    if (pointIdx >= 0) {
+      const otherIdx = 1 - pointIdx;
+      const gOther = otherIdx === 0 ? g0 : g1;
+      if (gOther === 'OPEN_PALM' || isOpenishPalm(valid[otherIdx])) {
+        const [ox, oy] = mirroredPalmCenter(valid[otherIdx]);
+        const [px, py] = mirroredPointAim(valid[pointIdx]);
+        return {
+          gesture: 'OPEN_PALM',
+          handDetected: true,
+          handCount: valid.length,
+          orbitActive: true,
+          orbitX: ox,
+          orbitY: oy,
+          pointerActive: true,
+          dualPointActive: true,
+          pointerX: px,
+          pointerY: py,
+          selectRaw: false,
+        };
+      }
     }
 
     if (pinchIdx >= 0) {
@@ -285,6 +328,7 @@ export function analyzeMultiHandLandmarks(hands: NormalizedLandmark[][]): MultiH
         orbitX: px,
         orbitY: py,
         pointerActive: true,
+        dualPointActive: false,
         pointerX: px,
         pointerY: py,
         selectRaw: true,
@@ -301,6 +345,7 @@ export function analyzeMultiHandLandmarks(hands: NormalizedLandmark[][]): MultiH
         orbitX: px,
         orbitY: py,
         pointerActive: true,
+        dualPointActive: false,
         pointerX: px,
         pointerY: py,
         selectRaw: false,
@@ -317,6 +362,7 @@ export function analyzeMultiHandLandmarks(hands: NormalizedLandmark[][]): MultiH
         orbitX: ox,
         orbitY: oy,
         pointerActive: false,
+        dualPointActive: false,
         pointerX: 0.5,
         pointerY: 0.5,
         selectRaw: false,
@@ -332,6 +378,7 @@ export function analyzeMultiHandLandmarks(hands: NormalizedLandmark[][]): MultiH
       orbitX: cx,
       orbitY: cy,
       pointerActive: false,
+      dualPointActive: false,
       pointerX: 0.5,
       pointerY: 0.5,
       selectRaw: false,
@@ -351,6 +398,7 @@ export function analyzeMultiHandLandmarks(hands: NormalizedLandmark[][]): MultiH
       orbitX: ox,
       orbitY: oy,
       pointerActive: false,
+      dualPointActive: false,
       pointerX: 0.5,
       pointerY: 0.5,
       selectRaw: false,
@@ -366,6 +414,7 @@ export function analyzeMultiHandLandmarks(hands: NormalizedLandmark[][]): MultiH
       orbitX: ox,
       orbitY: oy,
       pointerActive: true,
+      dualPointActive: false,
       pointerX: px,
       pointerY: py,
       selectRaw: false,
@@ -381,6 +430,7 @@ export function analyzeMultiHandLandmarks(hands: NormalizedLandmark[][]): MultiH
       orbitX: ox,
       orbitY: oy,
       pointerActive: true,
+      dualPointActive: false,
       pointerX: px,
       pointerY: py,
       selectRaw: true,
@@ -394,6 +444,7 @@ export function analyzeMultiHandLandmarks(hands: NormalizedLandmark[][]): MultiH
     orbitX: ox,
     orbitY: oy,
     pointerActive: false,
+    dualPointActive: false,
     pointerX: 0.5,
     pointerY: 0.5,
     selectRaw: false,
@@ -406,7 +457,7 @@ export function classifyMultiHandLandmarks(hands: NormalizedLandmark[][]): HandG
 
 export class GestureDebouncer {
   private readonly alpha: number;
-  private readonly pointerAlpha = 0.3;
+  private readonly pointerAlpha = 0.28;
   private readonly debounceMs: number;
   private readonly peaceCooldownMs: number;
   private readonly binocularsCooldownMs: number;
@@ -474,8 +525,12 @@ export class GestureDebouncer {
         this.smoothPtrY = frame.pointerY;
         this.ptrInitialized = true;
       } else {
-        this.smoothPtrX += (frame.pointerX - this.smoothPtrX) * this.pointerAlpha;
-        this.smoothPtrY += (frame.pointerY - this.smoothPtrY) * this.pointerAlpha;
+        const pdx = frame.pointerX - this.smoothPtrX;
+        const pdy = frame.pointerY - this.smoothPtrY;
+        if (Math.abs(pdx) >= 0.005 || Math.abs(pdy) >= 0.005) {
+          this.smoothPtrX += pdx * this.pointerAlpha;
+          this.smoothPtrY += pdy * this.pointerAlpha;
+        }
       }
     } else {
       this.ptrInitialized = false;
@@ -541,6 +596,7 @@ export class GestureDebouncer {
       smoothY: this.smoothY,
       orbitActive: frame.orbitActive,
       pointerActive: frame.pointerActive,
+      dualPointActive: frame.dualPointActive,
       pointerX: this.smoothPtrX,
       pointerY: this.smoothPtrY,
       peaceTriggered,
@@ -565,6 +621,7 @@ export class GestureDebouncer {
         orbitX: rawX,
         orbitY: rawY,
         pointerActive: rawGesture === 'POINT' || rawGesture === 'PINCH',
+        dualPointActive: false,
         pointerX: rawX,
         pointerY: rawY,
         selectRaw: rawGesture === 'PINCH',
