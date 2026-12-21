@@ -1,8 +1,10 @@
 /* /admin — Owner Photo Manager (Warm Midnight Christmas Theme) */
 .admin-page {
-  min-height: 100vh;
+  height: 100%;
   width: 100%;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
   background:
     radial-gradient(circle at 20% 10%, rgba(240, 185, 75, 0.14) 0%, transparent 45%),
     radial-gradient(circle at 80% 85%, rgba(227, 78, 91, 0.14) 0%, transparent 45%),
