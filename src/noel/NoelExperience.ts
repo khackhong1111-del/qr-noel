@@ -10,6 +10,7 @@ import {
   sampleChristmasPalette,
   type RgbTuple,
 } from './christmasPalettes.ts';
+import { LuxuryGiftBox } from './LuxuryGiftBox.ts';
 import { PhotoGalaxy, type GalaxyMode } from './PhotoGalaxy.ts';
 
 const STAR_COUNT = 3600;
@@ -351,12 +352,6 @@ function seededRand(seed: number): () => number {
   };
 }
 
-function easeOutBack(t: number): number {
-  const c1 = 1.70158;
-  const c3 = c1 + 1;
-  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
-}
-
 function setColorUniform(u: THREE.Color, rgb: RgbTuple): void {
   u.setRGB(rgb[0], rgb[1], rgb[2]);
 }
@@ -383,13 +378,8 @@ export class NoelExperience {
   private readonly heroPoints: THREE.Points;
   private readonly heroMat: THREE.ShaderMaterial;
 
-  // Delicate miniature 3D gift box + lid pivot + spiral orb light
-  private readonly giftGroup = new THREE.Group();
-  private readonly lidPivot = new THREE.Group();
-  private readonly giftInnerMat: THREE.MeshBasicMaterial;
-  private readonly giftBodyMat: THREE.MeshStandardMaterial;
-  private readonly giftRibbonMat: THREE.MeshStandardMaterial;
-  private readonly giftPointLight: THREE.PointLight;
+  // Luxury velvet & 18k gold couture gift box + spiral orb light
+  private readonly giftBox: LuxuryGiftBox;
   private readonly spiralOrb: THREE.Mesh;
   private readonly spiralOrbMat: THREE.MeshBasicMaterial;
   private readonly rimLight: THREE.DirectionalLight;
@@ -500,32 +490,8 @@ export class NoelExperience {
     this.heroMat = heroBundle.material;
     this.scene.add(this.heroPoints);
 
-    this.giftBodyMat = new THREE.MeshStandardMaterial({
-      color: 0x6b1420,
-      emissive: new THREE.Color(0x3b0b12),
-      emissiveIntensity: 0.3,
-      roughness: 0.52,
-      metalness: 0.08,
-      transparent: true,
-      opacity: 1,
-    });
-    this.giftRibbonMat = new THREE.MeshStandardMaterial({
-      color: 0xebc26b,
-      emissive: new THREE.Color(0xc28524),
-      emissiveIntensity: 0.55,
-      roughness: 0.26,
-      metalness: 0.62,
-      transparent: true,
-      opacity: 1,
-    });
-    this.giftInnerMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(1.25, 1.05, 0.72),
-      transparent: true,
-      opacity: 0.85,
-    });
-    this.giftPointLight = new THREE.PointLight(0xffd066, 1.35, 11, 1.7);
-    this.buildGiftBox();
-    this.scene.add(this.giftGroup);
+    this.giftBox = new LuxuryGiftBox(this.renderer, GIFT_BASE_Y, pixelRatio);
+    this.scene.add(this.giftBox.group);
 
     this.spiralOrbMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(1.4, 1.18, 0.82),
@@ -603,7 +569,7 @@ export class NoelExperience {
     setColorUniform(this.skyMat.uniforms.uSkyHorizon.value as THREE.Color, pal.skyHorizon);
     setColorUniform(this.snowMat.uniforms.uSnowTint.value as THREE.Color, pal.snowTint);
 
-    setColorUniform(this.giftPointLight.color, pal.heart0);
+    this.giftBox.setAccentLightColor(pal.heart0);
     setColorUniform(this.rimLight.color, pal.col0);
   }
 
@@ -1066,48 +1032,6 @@ export class NoelExperience {
     return { points, material };
   }
 
-  private buildGiftBox(): void {
-    this.giftGroup.position.set(0, GIFT_BASE_Y, 0);
-    this.giftGroup.scale.setScalar(0.82);
-
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.8, 1.08), this.giftBodyMat);
-    body.position.y = 0.4;
-    this.giftGroup.add(body);
-
-    const ribA = new THREE.Mesh(new THREE.BoxGeometry(1.11, 0.81, 0.19), this.giftRibbonMat);
-    ribA.position.y = 0.4;
-    const ribB = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.81, 1.11), this.giftRibbonMat);
-    ribB.position.y = 0.4;
-    this.giftGroup.add(ribA, ribB);
-
-    const innerGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.92), this.giftInnerMat);
-    innerGlow.rotation.x = -Math.PI / 2;
-    innerGlow.position.y = 0.78;
-    this.giftGroup.add(innerGlow);
-
-    this.giftPointLight.position.set(0, 0.92, 0);
-    this.giftGroup.add(this.giftPointLight);
-
-    this.lidPivot.position.set(0, 0.8, -0.56);
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.21, 1.18), this.giftBodyMat);
-    lid.position.set(0, 0.105, 0.56);
-    const lidRibA = new THREE.Mesh(new THREE.BoxGeometry(1.21, 0.225, 0.19), this.giftRibbonMat);
-    lidRibA.position.set(0, 0.105, 0.56);
-    const lidRibB = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.225, 1.21), this.giftRibbonMat);
-    lidRibB.position.set(0, 0.105, 0.56);
-
-    const bowGeom = new THREE.TorusGeometry(0.17, 0.048, 10, 20);
-    const bowL = new THREE.Mesh(bowGeom, this.giftRibbonMat);
-    bowL.position.set(-0.16, 0.27, 0.56);
-    bowL.rotation.set(Math.PI * 0.25, 0.35, 0.45);
-    const bowR = new THREE.Mesh(bowGeom, this.giftRibbonMat);
-    bowR.position.set(0.16, 0.27, 0.56);
-    bowR.rotation.set(Math.PI * 0.25, -0.35, -0.45);
-
-    this.lidPivot.add(lid, lidRibA, lidRibB, bowL, bowR);
-    this.giftGroup.add(this.lidPivot);
-  }
-
   public applyTimeline(snap: TimelineSnapshot): void {
     this.introCompleted = snap.completed;
     const u = this.heroMat.uniforms;
@@ -1119,10 +1043,7 @@ export class NoelExperience {
     u.uRibbon.value = snap.ribbonProgress;
     u.uHeartForm.value = snap.heartForm;
 
-    const lidOpen = snap.giftOpen > 0 ? easeOutBack(Math.min(1, snap.giftOpen * 1.15)) : 0;
-    this.lidPivot.rotation.x = -lidOpen * 1.75;
-    this.giftPointLight.intensity = 1.2 + Math.max(0, snap.giftOpen * (1 - snap.treeForm * 0.6)) * 2.8;
-    this.giftInnerMat.opacity = Math.max(0.12, snap.giftOpen * (1 - snap.treeForm * 0.52));
+    this.giftBox.applyTimeline(snap.giftOpen, snap.treeForm);
 
     if (snap.spiralProgress > 0.01 && snap.spiralProgress < 0.99 && !snap.completed) {
       const a = snap.spiralProgress * 13.5;
@@ -1228,6 +1149,7 @@ export class NoelExperience {
     this.starMat.uniforms.uPixelRatio.value = pr;
     this.bokehMat.uniforms.uPixelRatio.value = pr;
     this.snowMat.uniforms.uPixelRatio.value = pr;
+    this.giftBox.setPixelRatio(pr);
   }
 
   public update(dtSec: number): void {
@@ -1259,12 +1181,7 @@ export class NoelExperience {
     this.snowMat.uniforms.uFocusDim.value = this.focusDim;
 
     const giftOpacity = Math.max(0, 1 - this.galaxyMix * 1.15);
-    this.giftGroup.visible = giftOpacity > 0.01;
-    if (this.giftGroup.visible) {
-      this.giftBodyMat.opacity = giftOpacity;
-      this.giftRibbonMat.opacity = giftOpacity;
-      this.giftGroup.scale.setScalar(0.82 * (0.88 + 0.12 * giftOpacity));
-    }
+    this.giftBox.update(dt, this.elapsedSec, giftOpacity, this.focusDim);
 
     if (!this.introCompleted) {
       this.targetAzimuth = Math.sin(this.elapsedSec * 0.24) * 0.24;
@@ -1314,14 +1231,7 @@ export class NoelExperience {
     this.snowMat.dispose();
     this.heroPoints.geometry.dispose();
     this.heroMat.dispose();
-    this.giftBodyMat.dispose();
-    this.giftRibbonMat.dispose();
-    this.giftInnerMat.dispose();
-    this.giftGroup.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-      }
-    });
+    this.giftBox.dispose();
     this.spiralOrb.geometry.dispose();
     this.spiralOrbMat.dispose();
     this.bloomPass.dispose();
