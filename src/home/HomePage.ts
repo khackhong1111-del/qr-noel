@@ -1,4 +1,6 @@
+import { SeasonalMusicController, type MusicStatus } from '../audio/SeasonalMusicController.ts';
 import { fetchPublicGallery } from '../cloud/supabaseClient.ts';
+import { fetchPhotoManifest } from '../noel/PhotoGalaxy.ts';
 import { generateQrMatrix } from '../qr/qrGenerator.ts';
 import {
   buildNoelAbsoluteUrl,
@@ -88,6 +90,15 @@ export function mountHomePage(container: HTMLElement, routeParams: NoelRoutePara
           <button id="toggle-view-btn" class="btn btn-primary" type="button">
             Xem QR
           </button>
+          <button
+            id="music-toggle-btn"
+            class="btn btn-secondary btn-music"
+            type="button"
+            title="Bật/tắt nhạc nền 4 mùa (Phím tắt: M)"
+            aria-pressed="false"
+          >
+            🎵 Bật nhạc
+          </button>
           <button id="export-png-btn" class="btn btn-secondary" type="button">
             Tải ảnh PNG
           </button>
@@ -117,6 +128,7 @@ export function mountHomePage(container: HTMLElement, routeParams: NoelRoutePara
   const openNoelBtn = requireChild<HTMLButtonElement>(container, '#open-noel-btn');
   const openAdminBtn = requireChild<HTMLButtonElement>(container, '#open-admin-btn');
   const toggleViewBtn = requireChild<HTMLButtonElement>(container, '#toggle-view-btn');
+  const musicBtn = requireChild<HTMLButtonElement>(container, '#music-toggle-btn');
   const exportPngBtn = requireChild<HTMLButtonElement>(container, '#export-png-btn');
   const hideUiBtn = requireChild<HTMLButtonElement>(container, '#hide-ui-btn');
   const restoreUiBtn = requireChild<HTMLButtonElement>(container, '#restore-ui-btn');
@@ -140,6 +152,77 @@ export function mountHomePage(container: HTMLElement, routeParams: NoelRoutePara
   let debounceTimer: number | null = null;
   let disposed = false;
 
+  const syncMusicButton = (status: MusicStatus): void => {
+    if (status === 'playing') {
+      musicBtn.textContent = '🔊 Nhạc 4 Mùa';
+      musicBtn.classList.add('is-playing');
+      musicBtn.setAttribute('aria-pressed', 'true');
+    } else if (status === 'muted') {
+      musicBtn.textContent = '🔇 Tắt nhạc';
+      musicBtn.classList.remove('is-playing');
+      musicBtn.setAttribute('aria-pressed', 'false');
+    } else {
+      musicBtn.textContent = '🎵 Bật nhạc';
+      musicBtn.classList.remove('is-playing');
+      musicBtn.setAttribute('aria-pressed', 'false');
+    }
+  };
+
+  const music = new SeasonalMusicController(activeSeason, syncMusicButton);
+  let autoUnlockAttached = false;
+
+  const onFirstGesturePointerDown = (e: PointerEvent): void => {
+    if (disposed || music.getStatus() !== 'idle') {
+      detachAutoUnlock();
+      return;
+    }
+    const target = e.target;
+    if (target instanceof Node && musicBtn.contains(target)) {
+      detachAutoUnlock();
+      return;
+    }
+    detachAutoUnlock();
+    void music.unlockAndPlay();
+  };
+
+  const onFirstGestureKeyDown = (e: KeyboardEvent): void => {
+    if (disposed || music.getStatus() !== 'idle') {
+      detachAutoUnlock();
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+    ) {
+      return;
+    }
+    if (e.key === 'm' || e.key === 'M') {
+      detachAutoUnlock();
+      return;
+    }
+    detachAutoUnlock();
+    void music.unlockAndPlay();
+  };
+
+  function detachAutoUnlock(): void {
+    if (!autoUnlockAttached) return;
+    autoUnlockAttached = false;
+    window.removeEventListener('pointerdown', onFirstGesturePointerDown, true);
+    window.removeEventListener('keydown', onFirstGestureKeyDown, true);
+  }
+
+  autoUnlockAttached = true;
+  window.addEventListener('pointerdown', onFirstGesturePointerDown, true);
+  window.addEventListener('keydown', onFirstGestureKeyDown, true);
+
+  void fetchPhotoManifest().then((manifest) => {
+    if (disposed || !manifest.homeMusic) return;
+    music.setCustomMusicUrl(manifest.homeMusic);
+  });
+
+  void music.tryAutoPlay();
+
   const buildCurrentQrUrl = (): string =>
     buildNoelAbsoluteUrl({
       u: activeSlug || undefined,
@@ -162,6 +245,7 @@ export function mountHomePage(container: HTMLElement, routeParams: NoelRoutePara
   function selectSeason(season: SeasonId, resetTimer = true): void {
     activeSeason = season;
     scene.setSeason(season);
+    music.setSeason(season);
     if (resetTimer) {
       cycleElapsedMs = 0;
     }
@@ -251,6 +335,11 @@ export function mountHomePage(container: HTMLElement, routeParams: NoelRoutePara
     scene.toggleViewMode();
   });
 
+  musicBtn.addEventListener('click', () => {
+    detachAutoUnlock();
+    void music.toggle();
+  });
+
   exportPngBtn.addEventListener('click', () => {
     scene.exportPng();
   });
@@ -272,6 +361,9 @@ export function mountHomePage(container: HTMLElement, routeParams: NoelRoutePara
     }
     if (e.key === 'h' || e.key === 'H') {
       setUiHidden(!uiHidden);
+    } else if (e.key === 'm' || e.key === 'M') {
+      detachAutoUnlock();
+      void music.toggle();
     } else if (e.key === 'Escape' && uiHidden) {
       setUiHidden(false);
     }
@@ -308,6 +400,8 @@ export function mountHomePage(container: HTMLElement, routeParams: NoelRoutePara
       if (debounceTimer !== null) {
         window.clearTimeout(debounceTimer);
       }
+      detachAutoUnlock();
+      music.dispose();
       window.removeEventListener('keydown', onKeyDown);
       scene.dispose();
       container.innerHTML = '';

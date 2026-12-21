@@ -9,6 +9,7 @@ export type GalaxyMode = 'tree' | 'galaxy' | 'focus';
 export interface ManifestData {
   photos: string[];
   music: string | null;
+  homeMusic?: string | null;
 }
 
 interface PhotoCard {
@@ -383,23 +384,27 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
 export async function fetchPhotoManifest(): Promise<ManifestData> {
   try {
     const resp = await fetch(resolvePublicAsset('photos/manifest.json'), { cache: 'no-store' });
-    if (!resp.ok) return { photos: [], music: null };
+    if (!resp.ok) return { photos: [], music: null, homeMusic: null };
     const data: unknown = await resp.json();
     if (Array.isArray(data)) {
       const photos = data.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
-      return { photos, music: null };
+      return { photos, music: null, homeMusic: null };
     }
     if (data && typeof data === 'object') {
-      const rec = data as { photos?: unknown; music?: unknown };
+      const rec = data as { photos?: unknown; music?: unknown; homeMusic?: unknown };
       const photos = Array.isArray(rec.photos)
         ? rec.photos.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
         : [];
       const music = typeof rec.music === 'string' && rec.music.trim().length > 0 ? rec.music.trim() : null;
-      return { photos, music };
+      const homeMusic =
+        typeof rec.homeMusic === 'string' && rec.homeMusic.trim().length > 0
+          ? rec.homeMusic.trim()
+          : null;
+      return { photos, music, homeMusic };
     }
-    return { photos: [], music: null };
+    return { photos: [], music: null, homeMusic: null };
   } catch {
-    return { photos: [], music: null };
+    return { photos: [], music: null, homeMusic: null };
   }
 }
 
