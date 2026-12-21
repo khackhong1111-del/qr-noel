@@ -337,6 +337,24 @@ export class AudioController {
     });
   }
 
+  public playWishUnlockChime(): void {
+    if (this.disposed || this.muted || typeof window === 'undefined') return;
+    if (!this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
+
+    const unlockNotes = [783.99, 987.77, 1174.66, 1567.98]; // G5, B5, D6, G6
+    unlockNotes.forEach((freq, idx) => {
+      const id = window.setTimeout(() => {
+        if (this.disposed || this.muted || !this.ctx || this.ctx.state !== 'running') return;
+        const peak = idx === unlockNotes.length - 1 ? 0.24 : 0.18;
+        this.playCelesta(freq, 1.55, peak);
+        if (idx === 0) {
+          this.playSleighShimmer();
+        }
+      }, idx * 48);
+      this.chimeTimers.push(id);
+    });
+  }
+
   public toggleMute(): boolean {
     if (this.disposed) return this.muted;
     if (!this.started) {

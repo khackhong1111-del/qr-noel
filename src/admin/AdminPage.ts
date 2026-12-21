@@ -10,6 +10,7 @@ import {
   setUserActiveStatus,
   signInUser,
   signOutUser,
+  updateCloudPhotoWish,
   updateMyProfile,
   uploadMyPhoto,
   type CloudPhoto,
@@ -45,6 +46,7 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
   let allUsers: OwnerUserSummary[] = [];
   let moderatingUser: OwnerUserSummary | null = null;
   let moderatingPhotos: CloudPhoto[] = [];
+  let editingPhotoId: string | null = null;
   let session: UserSessionState = {
     signedIn: false,
     email: null,
@@ -145,7 +147,9 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
     }
 
     const captionInput = container.querySelector<HTMLInputElement>('#admin-caption-input');
+    const wishInput = container.querySelector<HTMLTextAreaElement>('#admin-wish-input');
     const baseCaption = captionInput?.value.trim().slice(0, 60) ?? '';
+    const baseWish = wishInput?.value.trim().slice(0, 240) ?? '';
     const batch = images.slice(0, remaining);
     const skipped = images.length - batch.length;
 
@@ -157,7 +161,7 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
       if (disposed) return;
       setStatus(`Đang nén & tải ảnh ${i + 1}/${batch.length}...`);
       try {
-        const created = await uploadMyPhoto(batch[i], baseCaption);
+        const created = await uploadMyPhoto(batch[i], baseCaption, baseWish);
         myPhotos.push(created);
         uploadedCount += 1;
       } catch (err) {
@@ -182,22 +186,60 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
       return `<div class="admin-empty">Chưa có ảnh nào trong bộ này.</div>`;
     }
     return `<div class="admin-grid">${photos
-      .map(
-        (p, idx) => `
+      .map((p, idx) => {
+        const isEditing = editingPhotoId === p.id;
+        return `
         <article class="admin-photo-tile">
           <div class="admin-photo-thumb">
             <img src="${escapeHtml(p.public_url)}" alt="${escapeHtml(p.caption || `Ảnh ${idx + 1}`)}" loading="lazy" />
             <span class="admin-photo-index">#${idx + 1}</span>
           </div>
-          <div class="admin-photo-caption" title="${escapeHtml(p.caption)}">
-            ${escapeHtml(p.caption || 'Kỷ niệm Giáng Sinh')}
-          </div>
-          <button class="admin-btn admin-btn-danger admin-btn-sm" type="button" ${attrName}="${escapeHtml(p.id)}" ${busy ? 'disabled' : ''}>
-            Xóa ảnh
-          </button>
+          ${
+            isEditing
+              ? `
+            <form class="admin-photo-edit-form" data-edit-form="${escapeHtml(p.id)}">
+              <input
+                class="admin-input admin-input-sm"
+                type="text"
+                name="caption"
+                maxlength="60"
+                value="${escapeHtml(p.caption)}"
+                placeholder="Tiêu đề ngắn"
+                ${busy ? 'disabled' : ''}
+              />
+              <textarea
+                class="admin-input admin-textarea"
+                name="wish"
+                maxlength="240"
+                placeholder="Lời chúc mở khóa khi tạo ống nhòm..."
+                ${busy ? 'disabled' : ''}
+              >${escapeHtml(p.wish)}</textarea>
+              <div class="admin-photo-actions">
+                <button class="admin-btn admin-btn-gold admin-btn-sm" type="submit" ${busy ? 'disabled' : ''}>Lưu</button>
+                <button class="admin-btn admin-btn-sm" type="button" data-edit-cancel="1" ${busy ? 'disabled' : ''}>Hủy</button>
+              </div>
+            </form>
+          `
+              : `
+            <div class="admin-photo-caption" title="${escapeHtml(p.caption)}">
+              ${escapeHtml(p.caption || 'Kỷ niệm Giáng Sinh')}
+            </div>
+            <div class="admin-photo-wish${p.wish ? '' : ' empty'}" title="${escapeHtml(p.wish)}">
+              ${escapeHtml(p.wish || 'Chưa có lời chúc riêng')}
+            </div>
+            <div class="admin-photo-actions">
+              <button class="admin-btn admin-btn-sm" type="button" data-edit-id="${escapeHtml(p.id)}" ${busy ? 'disabled' : ''}>
+                ✏️ Lời chúc
+              </button>
+              <button class="admin-btn admin-btn-danger admin-btn-sm" type="button" ${attrName}="${escapeHtml(p.id)}" ${busy ? 'disabled' : ''}>
+                Xóa ảnh
+              </button>
+            </div>
+          `
+          }
         </article>
-      `,
-      )
+      `;
+      })
       .join('')}</div>`;
   };
 
@@ -533,7 +575,7 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
                 type="text"
                 maxlength="60"
                 style="flex:1; min-width:200px"
-                placeholder="Chú thích ngắn (tùy chọn, tối đa 60 ký tự)"
+                placeholder="Tiêu đề ngắn (tùy chọn, tối đa 60 ký tự)"
                 ${isFull || busy ? 'disabled' : ''}
               />
               <button id="admin-pick-btn" class="admin-btn admin-btn-gold" type="button" ${isFull || busy ? 'disabled' : ''}>
@@ -541,6 +583,14 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
               </button>
               <input id="admin-file-input" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden />
             </div>
+            <textarea
+              id="admin-wish-input"
+              class="admin-input admin-textarea"
+              maxlength="240"
+              style="margin-top:10px; width:100%"
+              placeholder="Lời chúc riêng cho ảnh (mở khóa bằng cử chỉ tay ống nhòm, tối đa 240 ký tự)"
+              ${isFull || busy ? 'disabled' : ''}
+            ></textarea>
 
             <div id="admin-dropzone" class="admin-dropzone${isFull || busy ? ' disabled' : ''}">
               ${
@@ -628,6 +678,49 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
         }
       });
     }
+
+    container.querySelectorAll<HTMLButtonElement>('button[data-edit-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (busy) return;
+        editingPhotoId = btn.dataset.editId ?? null;
+        render();
+      });
+    });
+
+    container.querySelectorAll<HTMLButtonElement>('button[data-edit-cancel]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        editingPhotoId = null;
+        render();
+      });
+    });
+
+    container.querySelectorAll<HTMLFormElement>('form[data-edit-form]').forEach((form) => {
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (busy) return;
+        const photoId = form.dataset.editForm ?? '';
+        const capVal = form.querySelector<HTMLInputElement>('input[name="caption"]')?.value ?? '';
+        const wishVal = form.querySelector<HTMLTextAreaElement>('textarea[name="wish"]')?.value ?? '';
+        busy = true;
+        setStatus('Đang lưu lời chúc...');
+        void updateCloudPhotoWish(photoId, capVal, wishVal)
+          .then((updated) => {
+            if (disposed) return;
+            myPhotos = myPhotos.map((p) => (p.id === updated.id ? updated : p));
+            moderatingPhotos = moderatingPhotos.map((p) => (p.id === updated.id ? updated : p));
+            editingPhotoId = null;
+            busy = false;
+            setStatus('Đã lưu lời chúc riêng cho ảnh!');
+            render();
+          })
+          .catch((err) => {
+            if (disposed) return;
+            busy = false;
+            setStatus(err instanceof Error ? err.message : 'Lưu lời chúc thất bại.', true);
+            render();
+          });
+      });
+    });
 
     container.querySelectorAll<HTMLButtonElement>('button[data-delete-id]').forEach((btn) => {
       btn.addEventListener('click', () => {

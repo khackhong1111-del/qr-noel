@@ -6,8 +6,14 @@ const GOLDEN_ANGLE_RAD = 2.399963229728653;
 
 export type GalaxyMode = 'tree' | 'galaxy' | 'focus';
 
+export interface PhotoItem {
+  url: string;
+  title?: string;
+  wish?: string;
+}
+
 export interface ManifestData {
-  photos: string[];
+  photos: Array<string | PhotoItem>;
   music: string | null;
   homeMusic?: string | null;
 }
@@ -17,6 +23,8 @@ interface PhotoCard {
   frameMat: THREE.MeshStandardMaterial;
   photoMat: THREE.MeshBasicMaterial;
   backMat: THREE.MeshBasicMaterial;
+  title: string;
+  wish: string;
   orbitRadius: number;
   orbitAngle: number;
   orbitSpeed: number;
@@ -24,6 +32,7 @@ interface PhotoCard {
   bobPhase: number;
   bobAmp: number;
   currentScale: number;
+  flipAngle: number;
 }
 
 const CARD_OUTER = 1.82;
@@ -31,10 +40,23 @@ const CARD_INNER = 1.62;
 const CARD_DEPTH = 0.08;
 // Keep photo plane albedo below UnrealBloomPass threshold (0.62) so photos stay crisp with zero washout
 const PHOTO_CRISP_TINT = 0.56;
+const WISH_CRISP_TINT = 0.62;
+
+const DEFAULT_FALLBACK_WISHES: readonly string[] = [
+  'Chúc em một mùa Giáng Sinh an lành, ấm áp và ngập tràn nụ cười bên những điều dịu dàng nhất.',
+  'Mong mọi ước nguyện trong đêm tuyết rơi này đều lặng lẽ tìm về và nở hoa thật đẹp với em.',
+  'Cảm ơn em vì đã khiến những ngày bình thường trở nên rực rỡ như ánh đèn mùa đông.',
+  'Giữa trời đêm Giáng Sinh se lạnh, chúc em luôn bình yên, hạnh phúc và được yêu thương trọn vẹn.',
+  'Mỗi bức ảnh là một khoảnh khắc quý giá — mong hành trình phía trước của chúng mình luôn rạng ngời.',
+  'Chúc trái tim em luôn ấm nóng như ly cacao mùa đông và nhẹ nhàng như bông tuyết đầu mùa.',
+  'Gửi đến em thật nhiều may mắn, sức khỏe và niềm vui trong đêm Noel diệu kỳ này.',
+  'Merry Christmas, My Love — mãi giữ ánh sáng dịu dàng và rạng rỡ này trong tim nhé.',
+];
 
 const FALLBACK_CARDS: Array<{
   title: string;
   subtitle: string;
+  wish: string;
   skyTop: string;
   skyBottom: string;
   accent: string;
@@ -43,6 +65,7 @@ const FALLBACK_CARDS: Array<{
   {
     title: 'Đêm Sao Tuyết Trắng',
     subtitle: 'Christmas Eve',
+    wish: 'Dưới bầu trời đầy sao đêm Giáng Sinh, chúc em một năm mới an lành, bình yên và ngập tràn yêu thương.',
     skyTop: '#0b1026',
     skyBottom: '#2d1c3d',
     accent: '#ffd89b',
@@ -51,6 +74,7 @@ const FALLBACK_CARDS: Array<{
   {
     title: 'Lối Rừng Thông Noel',
     subtitle: 'Under the Pines',
+    wish: 'Như rừng thông xanh mãi qua mùa đông lạnh giá, mong niềm vui và sự mạnh mẽ luôn ở cạnh em.',
     skyTop: '#091f26',
     skyBottom: '#1c4445',
     accent: '#ffcf6e',
@@ -59,6 +83,7 @@ const FALLBACK_CARDS: Array<{
   {
     title: 'Ánh Đèn Ấm Áp',
     subtitle: 'Golden Glow',
+    wish: 'Chúc những ánh đèn vàng ấm áp đêm nay soi sáng từng giấc mơ đẹp và mang thật nhiều hạnh phúc đến em.',
     skyTop: '#1e1021',
     skyBottom: '#5a2835',
     accent: '#ffb36b',
@@ -67,6 +92,7 @@ const FALLBACK_CARDS: Array<{
   {
     title: 'Cacao Mùa Đông',
     subtitle: 'Warm & Cozy',
+    wish: 'Mong mọi ngày đông của em đều ngọt ngào, ấm áp và thư thái như tách cacao nóng giữa đêm tuyết.',
     skyTop: '#241418',
     skyBottom: '#6a3234',
     accent: '#ffe0b5',
@@ -75,6 +101,7 @@ const FALLBACK_CARDS: Array<{
   {
     title: 'Trăng Khuyết Bạc',
     subtitle: 'Silent Night',
+    wish: 'Trong đêm thánh vô cùng yên ả, cầu chúc tâm hồn em luôn nhẹ nhàng và mọi điều tốt lành sẽ tìm đến.',
     skyTop: '#0a0f2c',
     skyBottom: '#26305c',
     accent: '#f5e9ff',
@@ -83,6 +110,7 @@ const FALLBACK_CARDS: Array<{
   {
     title: 'Vòng Nguyệt Quế',
     subtitle: 'Joy & Peace',
+    wish: 'Gửi tặng em vòng nguyệt quế tròn đầy bình an, sức khỏe dồi dào và những tiếng cười giòn tan mỗi ngày.',
     skyTop: '#0d2219',
     skyBottom: '#254f3c',
     accent: '#ff6470',
@@ -91,6 +119,7 @@ const FALLBACK_CARDS: Array<{
   {
     title: 'Đèn Đường Tuyết Rơi',
     subtitle: 'Winter Walk',
+    wish: 'Dù đường đời đôi lúc có gió lạnh, mong em luôn giữ bước chân vững vàng và ánh mắt lấp lánh niềm tin.',
     skyTop: '#101428',
     skyBottom: '#39325c',
     accent: '#ffd285',
@@ -99,6 +128,7 @@ const FALLBACK_CARDS: Array<{
   {
     title: 'Hộp Quà Yêu Thương',
     subtitle: 'Just For You',
+    wish: 'Món quà lớn nhất mùa Giáng Sinh này là được gửi những lời chúc chân thành nhất đến em — My Love.',
     skyTop: '#290f24',
     skyBottom: '#6f264b',
     accent: '#ff9ec7',
@@ -381,19 +411,198 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
   });
 }
 
+export function wrapVietnameseText(
+  ctx: { measureText(text: string): { width: number } },
+  text: string,
+  maxWidth: number,
+  maxLines = 6,
+): string[] {
+  const clean = text.trim().replace(/\s+/g, ' ');
+  if (!clean) return [];
+  const words = clean.split(' ');
+  const lines: string[] = [];
+  let current = '';
+
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i];
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth || !current) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      if (lines.length >= maxLines) {
+        const lastIdx = lines.length - 1;
+        let tail = lines[lastIdx];
+        while (tail.length > 3 && ctx.measureText(`${tail}...`).width > maxWidth) {
+          tail = tail.slice(0, -1).trimEnd();
+        }
+        lines[lastIdx] = `${tail}...`;
+        return lines;
+      }
+      current = word;
+    }
+  }
+  if (current) {
+    lines.push(current);
+  }
+  return lines;
+}
+
+function drawFourPointStar(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  outerR: number,
+  innerR: number,
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < 8; i += 1) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const angle = (i * Math.PI) / 4 - Math.PI / 2;
+    const x = cx + Math.cos(angle) * r;
+    const y = cy + Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawWishCardCanvas(title: string, wish: string, cardNumber: number): HTMLCanvasElement {
+  const size = 768;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  // Deep royal burgundy-midnight velvet gradient
+  const bg = ctx.createLinearGradient(0, 0, 0, size);
+  bg.addColorStop(0, '#1b0a12');
+  bg.addColorStop(0.55, '#13080e');
+  bg.addColorStop(1, '#0d070c');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle warm radial center halo
+  const halo = ctx.createRadialGradient(size / 2, size * 0.48, 24, size / 2, size * 0.48, 340);
+  halo.addColorStop(0, 'rgba(230, 195, 115, 0.16)');
+  halo.addColorStop(1, 'rgba(13, 7, 12, 0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, size, size);
+
+  // Double hairline champagne-gold inset border
+  ctx.strokeStyle = 'rgba(230, 195, 115, 0.85)';
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(30, 30, size - 60, size - 60);
+  ctx.strokeStyle = 'rgba(230, 195, 115, 0.42)';
+  ctx.lineWidth = 1.25;
+  ctx.strokeRect(46, 46, size - 92, size - 92);
+
+  // Corner diamond accents
+  ctx.fillStyle = '#e6c373';
+  const corners: Array<[number, number]> = [
+    [46, 46],
+    [size - 46, 46],
+    [46, size - 46],
+    [size - 46, size - 46],
+  ];
+  for (const [cx, cy] of corners) {
+    drawFourPointStar(ctx, cx, cy, 8, 2.5);
+  }
+
+  // Top Bethlehem star divider
+  ctx.strokeStyle = 'rgba(230, 195, 115, 0.65)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(size / 2 - 140, 116);
+  ctx.lineTo(size / 2 - 26, 116);
+  ctx.moveTo(size / 2 + 26, 116);
+  ctx.lineTo(size / 2 + 140, 116);
+  ctx.stroke();
+  ctx.fillStyle = '#f2d38a';
+  drawFourPointStar(ctx, size / 2, 116, 14, 4.2);
+
+  // Card index
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(230, 195, 115, 0.72)';
+  ctx.font = '500 20px "JetBrains Mono", monospace';
+  ctx.fillText(String(cardNumber).padStart(2, '0'), size / 2, 166);
+
+  // Photo title
+  const safeTitle = (title || 'Lời Chúc Giáng Sinh').trim().slice(0, 36);
+  ctx.fillStyle = '#f6dca0';
+  ctx.font = '600 32px "Cormorant Garamond", "Be Vietnam Pro", Georgia, serif';
+  ctx.fillText(safeTitle, size / 2, 224);
+
+  // Thin hairline separator
+  ctx.strokeStyle = 'rgba(230, 195, 115, 0.5)';
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.moveTo(size / 2 - 86, 250);
+  ctx.lineTo(size / 2 + 86, 250);
+  ctx.stroke();
+
+  // Wrapped personalized wish centered vertically inside body zone
+  const safeWish = (wish || DEFAULT_FALLBACK_WISHES[(cardNumber - 1) % DEFAULT_FALLBACK_WISHES.length]).trim();
+  ctx.fillStyle = '#fff7e8';
+  ctx.font = '500 30px "Be Vietnam Pro", system-ui, sans-serif';
+  const lines = wrapVietnameseText(ctx, safeWish, size - 156, 6);
+  const lineHeight = 44;
+  const totalHeight = lines.length * lineHeight;
+  const startY = 444 - totalHeight * 0.5 + lineHeight * 0.72;
+  for (let i = 0; i < lines.length; i += 1) {
+    ctx.fillText(lines[i], size / 2, startY + i * lineHeight);
+  }
+
+  // Bottom formal flourish
+  ctx.strokeStyle = 'rgba(230, 195, 115, 0.5)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(size / 2 - 150, 648);
+  ctx.lineTo(size / 2 + 150, 648);
+  ctx.stroke();
+  ctx.fillStyle = '#ebd08f';
+  ctx.font = 'italic 500 24px "Cormorant Garamond", Georgia, serif';
+  ctx.fillText('✦  Merry Christmas • My Love  ✦', size / 2, 690);
+
+  return canvas;
+}
+
+function normalizePhotoItem(entry: string | PhotoItem): PhotoItem | null {
+  if (typeof entry === 'string') {
+    const clean = entry.trim();
+    return clean ? { url: clean } : null;
+  }
+  if (entry && typeof entry === 'object' && typeof entry.url === 'string') {
+    const clean = entry.url.trim();
+    if (!clean) return null;
+    return {
+      url: clean,
+      title: typeof entry.title === 'string' && entry.title.trim() ? entry.title.trim() : undefined,
+      wish: typeof entry.wish === 'string' && entry.wish.trim() ? entry.wish.trim() : undefined,
+    };
+  }
+  return null;
+}
+
 export async function fetchPhotoManifest(): Promise<ManifestData> {
   try {
     const resp = await fetch(resolvePublicAsset('photos/manifest.json'), { cache: 'no-store' });
     if (!resp.ok) return { photos: [], music: null, homeMusic: null };
     const data: unknown = await resp.json();
     if (Array.isArray(data)) {
-      const photos = data.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+      const photos = data
+        .map((x) => normalizePhotoItem(x as string | PhotoItem))
+        .filter((x): x is PhotoItem => x !== null);
       return { photos, music: null, homeMusic: null };
     }
     if (data && typeof data === 'object') {
       const rec = data as { photos?: unknown; music?: unknown; homeMusic?: unknown };
       const photos = Array.isArray(rec.photos)
-        ? rec.photos.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        ? rec.photos
+            .map((x) => normalizePhotoItem(x as string | PhotoItem))
+            .filter((x): x is PhotoItem => x !== null)
         : [];
       const music = typeof rec.music === 'string' && rec.music.trim().length > 0 ? rec.music.trim() : null;
       const homeMusic =
@@ -408,6 +617,13 @@ export async function fetchPhotoManifest(): Promise<ManifestData> {
   }
 }
 
+interface PreparedCardData {
+  frontTexture: THREE.Texture;
+  backTexture: THREE.Texture;
+  title: string;
+  wish: string;
+}
+
 export class PhotoGalaxy {
   public readonly group = new THREE.Group();
 
@@ -417,58 +633,83 @@ export class PhotoGalaxy {
 
   private cards: PhotoCard[] = [];
   private textures: THREE.Texture[] = [];
+  private backTextures: THREE.Texture[] = [];
   private objectUrls: string[] = [];
   private mode: GalaxyMode = 'tree';
   private focusedIndex = 0;
+  private wishUnlocked = false;
   private disposed = false;
 
-  // Scratch vectors
+  // Scratch vectors & quaternions
   private readonly _targetPos = new THREE.Vector3();
   private readonly _forward = new THREE.Vector3();
   private readonly _right = new THREE.Vector3();
+  private readonly _targetQuat = new THREE.Quaternion();
+  private readonly _flipQuat = new THREE.Quaternion();
+  private readonly _upAxis = new THREE.Vector3(0, 1, 0);
 
-  public async loadInitialPhotos(photoUrlsOrFilenames: string[]): Promise<void> {
+  public async loadInitialPhotos(items: Array<string | PhotoItem>): Promise<void> {
     if (this.disposed) return;
 
-    const loadedTextures: THREE.Texture[] = [];
-    if (photoUrlsOrFilenames.length > 0) {
-      const limited = photoUrlsOrFilenames.slice(0, MAX_GALAXY_PHOTOS);
+    const prepared: PreparedCardData[] = [];
+    const normalized = items
+      .map((item) => normalizePhotoItem(item))
+      .filter((x): x is PhotoItem => x !== null)
+      .slice(0, MAX_GALAXY_PHOTOS);
+
+    if (normalized.length > 0) {
       const results = await Promise.allSettled(
-        limited.map(async (name) => {
+        normalized.map(async (item, idx) => {
           const safeUrl =
-            /^https?:\/\//i.test(name) || name.startsWith('data:')
-              ? name
-              : resolvePublicAsset(name.startsWith('/') ? name.slice(1) : `photos/${name}`);
+            /^https?:\/\//i.test(item.url) || item.url.startsWith('data:')
+              ? item.url
+              : resolvePublicAsset(item.url.startsWith('/') ? item.url.slice(1) : `photos/${item.url}`);
           const img = await loadImageElement(safeUrl);
           const sq = cropImageToSquareCanvas(img, 768);
-          const tex = new THREE.CanvasTexture(sq);
-          tex.colorSpace = THREE.SRGBColorSpace;
-          tex.anisotropy = 4;
-          return tex;
+          const frontTexture = new THREE.CanvasTexture(sq);
+          frontTexture.colorSpace = THREE.SRGBColorSpace;
+          frontTexture.anisotropy = 4;
+
+          const title = item.title || `Kỷ Niệm #${idx + 1}`;
+          const wish = item.wish || DEFAULT_FALLBACK_WISHES[idx % DEFAULT_FALLBACK_WISHES.length];
+          const backTexture = new THREE.CanvasTexture(drawWishCardCanvas(title, wish, idx + 1));
+          backTexture.colorSpace = THREE.SRGBColorSpace;
+          backTexture.anisotropy = 4;
+
+          return { frontTexture, backTexture, title, wish };
         }),
       );
       for (const r of results) {
         if (r.status === 'fulfilled') {
-          loadedTextures.push(r.value);
+          prepared.push(r.value);
         }
       }
     }
 
     if (this.disposed) {
-      loadedTextures.forEach((t) => t.dispose());
+      prepared.forEach((p) => {
+        p.frontTexture.dispose();
+        p.backTexture.dispose();
+      });
       return;
     }
 
-    if (loadedTextures.length === 0) {
+    if (prepared.length === 0) {
       for (let i = 0; i < FALLBACK_CARDS.length; i += 1) {
-        const tex = new THREE.CanvasTexture(drawProceduralCardCanvas(FALLBACK_CARDS[i], i));
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = 4;
-        loadedTextures.push(tex);
+        const cfg = FALLBACK_CARDS[i];
+        const frontTexture = new THREE.CanvasTexture(drawProceduralCardCanvas(cfg, i));
+        frontTexture.colorSpace = THREE.SRGBColorSpace;
+        frontTexture.anisotropy = 4;
+
+        const backTexture = new THREE.CanvasTexture(drawWishCardCanvas(cfg.title, cfg.wish, i + 1));
+        backTexture.colorSpace = THREE.SRGBColorSpace;
+        backTexture.anisotropy = 4;
+
+        prepared.push({ frontTexture, backTexture, title: cfg.title, wish: cfg.wish });
       }
     }
 
-    this.rebuildCards(loadedTextures);
+    this.rebuildCards(prepared);
   }
 
   public async addUserPhotos(files: FileList): Promise<number> {
@@ -478,34 +719,46 @@ export class PhotoGalaxy {
     if (imageFiles.length === 0) return 0;
 
     const newUrls: string[] = [];
-    const newTextures: THREE.Texture[] = [];
+    const prepared: PreparedCardData[] = [];
 
-    for (const file of imageFiles) {
+    for (let i = 0; i < imageFiles.length; i += 1) {
+      const file = imageFiles[i];
       const objUrl = URL.createObjectURL(file);
       newUrls.push(objUrl);
       try {
         const img = await loadImageElement(objUrl);
         const sq = cropImageToSquareCanvas(img, 768);
-        const tex = new THREE.CanvasTexture(sq);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = 4;
-        newTextures.push(tex);
+        const frontTexture = new THREE.CanvasTexture(sq);
+        frontTexture.colorSpace = THREE.SRGBColorSpace;
+        frontTexture.anisotropy = 4;
+
+        const title = file.name.replace(/\.[^.]+$/, '').slice(0, 32) || `Kỷ Niệm #${i + 1}`;
+        const wish = DEFAULT_FALLBACK_WISHES[i % DEFAULT_FALLBACK_WISHES.length];
+        const backTexture = new THREE.CanvasTexture(drawWishCardCanvas(title, wish, i + 1));
+        backTexture.colorSpace = THREE.SRGBColorSpace;
+        backTexture.anisotropy = 4;
+
+        prepared.push({ frontTexture, backTexture, title, wish });
       } catch {
         // Skip unreadable image file
       }
     }
 
-    if (this.disposed || newTextures.length === 0) {
+    if (this.disposed || prepared.length === 0) {
       newUrls.forEach((u) => URL.revokeObjectURL(u));
-      newTextures.forEach((t) => t.dispose());
+      prepared.forEach((p) => {
+        p.frontTexture.dispose();
+        p.backTexture.dispose();
+      });
       return 0;
     }
 
     this.revokeObjectUrls();
     this.objectUrls = newUrls;
-    this.rebuildCards(newTextures);
+    this.rebuildCards(prepared);
     this.focusedIndex = 0;
-    return newTextures.length;
+    this.wishUnlocked = false;
+    return prepared.length;
   }
 
   private revokeObjectUrls(): void {
@@ -525,16 +778,22 @@ export class PhotoGalaxy {
     for (const tex of this.textures) {
       tex.dispose();
     }
+    for (const tex of this.backTextures) {
+      tex.dispose();
+    }
     this.cards = [];
     this.textures = [];
+    this.backTextures = [];
   }
 
-  private rebuildCards(textures: THREE.Texture[]): void {
+  private rebuildCards(prepared: PreparedCardData[]): void {
     this.clearCards();
-    this.textures = textures;
-    const count = textures.length;
+    this.textures = prepared.map((p) => p.frontTexture);
+    this.backTextures = prepared.map((p) => p.backTexture);
+    const count = prepared.length;
 
     for (let i = 0; i < count; i += 1) {
+      const item = prepared[i];
       const group = new THREE.Group();
 
       const frameMat = new THREE.MeshStandardMaterial({
@@ -550,7 +809,7 @@ export class PhotoGalaxy {
       group.add(frameMesh);
 
       const photoMat = new THREE.MeshBasicMaterial({
-        map: textures[i],
+        map: item.frontTexture,
         color: new THREE.Color(PHOTO_CRISP_TINT, PHOTO_CRISP_TINT, PHOTO_CRISP_TINT),
         transparent: true,
         opacity: 1,
@@ -560,7 +819,8 @@ export class PhotoGalaxy {
       group.add(photoMesh);
 
       const backMat = new THREE.MeshBasicMaterial({
-        color: 0x221911,
+        map: item.backTexture,
+        color: new THREE.Color(WISH_CRISP_TINT, WISH_CRISP_TINT, WISH_CRISP_TINT),
         transparent: true,
         opacity: 1,
       });
@@ -584,6 +844,8 @@ export class PhotoGalaxy {
         frameMat,
         photoMat,
         backMat,
+        title: item.title,
+        wish: item.wish,
         orbitRadius: Math.min(8.8, orbitRadius),
         orbitAngle,
         orbitSpeed: 0.11 + (i % 3) * 0.025,
@@ -591,12 +853,16 @@ export class PhotoGalaxy {
         bobPhase: i * 1.17,
         bobAmp: 0.28 + (i % 3) * 0.1,
         currentScale: 0,
+        flipAngle: 0,
       });
     }
   }
 
   public setMode(mode: GalaxyMode): void {
     this.mode = mode;
+    if (mode !== 'focus') {
+      this.wishUnlocked = false;
+    }
   }
 
   public getMode(): GalaxyMode {
@@ -607,6 +873,7 @@ export class PhotoGalaxy {
     if (this.cards.length === 0) return 0;
     this.focusedIndex = (this.focusedIndex + 1) % this.cards.length;
     this.mode = 'focus';
+    this.wishUnlocked = false;
     return this.focusedIndex;
   }
 
@@ -623,7 +890,27 @@ export class PhotoGalaxy {
     }
     this.focusedIndex = bestIdx;
     this.mode = 'focus';
+    this.wishUnlocked = false;
     return bestIdx;
+  }
+
+  public toggleWishUnlock(camera?: THREE.Camera): boolean {
+    if (this.cards.length === 0) return false;
+    if (this.mode !== 'focus') {
+      if (camera) {
+        this.focusNearest(camera);
+      } else {
+        this.mode = 'focus';
+      }
+      this.wishUnlocked = true;
+      return true;
+    }
+    this.wishUnlocked = !this.wishUnlocked;
+    return this.wishUnlocked;
+  }
+
+  public isWishUnlocked(): boolean {
+    return this.wishUnlocked;
   }
 
   public getFocusedIndex(): number {
@@ -637,6 +924,7 @@ export class PhotoGalaxy {
   public update(dt: number, time: number, camera: THREE.PerspectiveCamera): void {
     const kPos = 1 - Math.exp(-5.0 * dt);
     const kScale = 1 - Math.exp(-6.2 * dt);
+    const kFlip = 1 - Math.exp(-6.5 * dt);
 
     camera.getWorldDirection(this._forward).normalize();
     this._right.crossVectors(this._forward, camera.up).normalize();
@@ -644,6 +932,7 @@ export class PhotoGalaxy {
     for (let i = 0; i < this.cards.length; i += 1) {
       const card = this.cards[i];
       const isFocused = this.mode === 'focus' && i === this.focusedIndex;
+      const targetFlip = isFocused && this.wishUnlocked ? Math.PI : 0;
 
       let targetScale = 0;
       let targetFrameEmissive = 0.85;
@@ -661,7 +950,7 @@ export class PhotoGalaxy {
         const visW = visH * camera.aspect;
         const maxFitScale = (Math.min(visW, visH) * 0.82) / CARD_OUTER;
         targetScale = Math.min(1.62, Math.max(0.72, maxFitScale));
-        targetFrameEmissive = 1.05;
+        targetFrameEmissive = this.wishUnlocked ? 1.28 : 1.05;
         targetOpacity = 1;
         targetTint = 0.6;
       } else {
@@ -680,8 +969,10 @@ export class PhotoGalaxy {
       card.group.scale.setScalar(Math.max(0.001, card.currentScale));
       card.group.visible = card.currentScale > 0.015;
 
-      // Smoothly orient face toward camera
-      card.group.quaternion.slerp(camera.quaternion, isFocused ? kPos * 1.6 : kPos * 0.9);
+      card.flipAngle = THREE.MathUtils.lerp(card.flipAngle, targetFlip, kFlip);
+      this._flipQuat.setFromAxisAngle(this._upAxis, card.flipAngle);
+      this._targetQuat.copy(camera.quaternion).multiply(this._flipQuat);
+      card.group.quaternion.slerp(this._targetQuat, isFocused ? kPos * 1.6 : kPos * 0.9);
 
       card.frameMat.emissiveIntensity = THREE.MathUtils.lerp(
         card.frameMat.emissiveIntensity,

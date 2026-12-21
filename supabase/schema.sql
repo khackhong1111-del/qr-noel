@@ -95,9 +95,14 @@ create table if not exists public.noel_photos (
   storage_path text not null unique,
   public_url text not null,
   caption text not null default '' check (char_length(caption) <= 60),
+  wish text not null default '' check (char_length(wish) <= 240),
   sort_order integer not null default 0,
   created_at timestamptz not null default now()
 );
+
+-- Nâng cấp an toàn cho database đã tạo trước đó (thêm cột lời chúc riêng cho từng ảnh)
+alter table public.noel_photos
+  add column if not exists wish text not null default '' check (char_length(wish) <= 240);
 
 create index if not exists idx_noel_photos_owner_slug
   on public.noel_photos (owner_slug, sort_order, created_at);

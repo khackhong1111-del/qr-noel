@@ -29,6 +29,7 @@ export interface CloudPhoto {
   storage_path: string;
   public_url: string;
   caption: string;
+  wish: string;
   sort_order: number;
   created_at: string;
 }
@@ -86,7 +87,28 @@ function getClient(): SupabaseClient | null {
 const PROFILE_SELECT =
   'user_id, slug, display_name, default_to, default_msg, role, max_photos, is_active, created_at';
 const PHOTO_SELECT =
+  'id, owner_id, owner_slug, storage_path, public_url, caption, wish, sort_order, created_at';
+const PHOTO_SELECT_LEGACY =
   'id, owner_id, owner_slug, storage_path, public_url, caption, sort_order, created_at';
+
+function isMissingWishColumnError(error: { message?: string } | null): boolean {
+  const msg = error?.message ?? '';
+  return /\bwish\b/i.test(msg) && /(column|schema cache|does not exist)/i.test(msg);
+}
+
+function normalizePhotoRow(row: Partial<CloudPhoto>): CloudPhoto {
+  return {
+    id: String(row.id ?? ''),
+    owner_id: String(row.owner_id ?? ''),
+    owner_slug: String(row.owner_slug ?? ''),
+    storage_path: String(row.storage_path ?? ''),
+    public_url: String(row.public_url ?? ''),
+    caption: typeof row.caption === 'string' ? row.caption : '',
+    wish: typeof row.wish === 'string' ? row.wish : '',
+    sort_order: typeof row.sort_order === 'number' ? row.sort_order : 0,
+    created_at: String(row.created_at ?? ''),
+  };
+}
 
 export async function fetchPublicGallery(slug?: string): Promise<PublicGalleryResult> {
   const client = getClient();
@@ -108,18 +130,34 @@ export async function fetchPublicGallery(slug?: string): Promise<PublicGalleryRe
     }
 
     const profile = profileData as UserProfile;
-    const { data: photoData, error: photoErr } = await client
+    const limit = profile.max_photos || MAX_PHOTOS_PER_USER;
+    let { data: photoData, error: photoErr } = await client
       .from(PHOTO_TABLE)
       .select(PHOTO_SELECT)
       .eq('owner_slug', profile.slug)
       .order('sort_order', { ascending: true })
       .order('created_at', { ascending: true })
-      .limit(profile.max_photos || MAX_PHOTOS_PER_USER);
+      .limit(limit);
+
+    if (isMissingWishColumnError(photoErr)) {
+      const legacy = await client
+        .from(PHOTO_TABLE)
+        .select(PHOTO_SELECT_LEGACY)
+        .eq('owner_slug', profile.slug)
+        .order('sort_order', { ascending: true })
+        .order('created_at', { ascending: true })
+        .limit(limit);
+      photoData = legacy.data as typeof photoData;
+      photoErr = legacy.error;
+    }
 
     if (photoErr || !photoData) {
       return { profile, photos: [] };
     }
-    return { profile, photos: photoData as CloudPhoto[] };
+    return {
+      profile,
+      photos: (photoData as Array<Partial<CloudPhoto>>).map(normalizePhotoRow),
+    };
   } catch {
     return { profile: null, photos: [] };
   }
@@ -128,15 +166,26 @@ export async function fetchPublicGallery(slug?: string): Promise<PublicGalleryRe
 export async function fetchMyPhotos(userId: string): Promise<CloudPhoto[]> {
   const client = getClient();
   if (!client || !userId) return [];
-  const { data, error } = await client
+  let { data, error } = await client
     .from(PHOTO_TABLE)
     .select(PHOTO_SELECT)
     .eq('owner_id', userId)
     .order('sort_order', { ascending: true })
     .order('created_at', { ascending: true })
     .limit(MAX_PHOTOS_PER_USER);
+  if (isMissingWishColumnError(error)) {
+    const legacy = await client
+      .from(PHOTO_TABLE)
+      .select(PHOTO_SELECT_LEGACY)
+      .eq('owner_id', userId)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true })
+      .limit(MAX_PHOTOS_PER_USER);
+    data = legacy.data as typeof data;
+    error = legacy.error;
+  }
   if (error || !data) return [];
-  return data as CloudPhoto[];
+  return (data as Array<Partial<CloudPhoto>>).map(normalizePhotoRow);
 }
 
 export async function fetchPhotosByOwnerId(ownerId: string): Promise<CloudPhoto[]> {
@@ -341,7 +390,7 @@ function createSafeUuid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export async function uploadMyPhoto(file: File, caption = ''): Promise<CloudPhoto> {
+export async function uploadMyPhoto(file: File, caption = '', wish = ''): Promise<CloudPhoto> {
   const client = getClient();
   if (!client) throw new Error('Chưa cấu hình Supabase.');
 
@@ -377,9 +426,10 @@ export async function uploadMyPhoto(file: File, caption = ''): Promise<CloudPhot
   const { data: pubData } = client.storage.from(PHOTO_BUCKET).getPublicUrl(storagePath);
   const publicUrl = pubData.publicUrl;
   const cleanCaption = caption.trim().replace(/\s+/g, ' ').slice(0, 60);
+  const cleanWish = wish.trim().replace(/\s+/g, ' ').slice(0, 240);
   const nextOrder = existing.length > 0 ? Math.max(...existing.map((p) => p.sort_order)) + 1 : 0;
 
-  const { data: inserted, error: dbErr } = await client
+  let { data: inserted, error: dbErr } = await client
     .from(PHOTO_TABLE)
     .insert({
       owner_id: session.userId,
@@ -387,10 +437,28 @@ export async function uploadMyPhoto(file: File, caption = ''): Promise<CloudPhot
       storage_path: storagePath,
       public_url: publicUrl,
       caption: cleanCaption,
+      wish: cleanWish,
       sort_order: nextOrder,
     })
     .select(PHOTO_SELECT)
     .single();
+
+  if (isMissingWishColumnError(dbErr)) {
+    const legacy = await client
+      .from(PHOTO_TABLE)
+      .insert({
+        owner_id: session.userId,
+        owner_slug: session.profile.slug,
+        storage_path: storagePath,
+        public_url: publicUrl,
+        caption: cleanCaption,
+        sort_order: nextOrder,
+      })
+      .select(PHOTO_SELECT_LEGACY)
+      .single();
+    inserted = legacy.data as typeof inserted;
+    dbErr = legacy.error;
+  }
 
   if (dbErr || !inserted) {
     await client.storage.from(PHOTO_BUCKET).remove([storagePath]);
@@ -404,7 +472,36 @@ export async function uploadMyPhoto(file: File, caption = ''): Promise<CloudPhot
     throw new Error(`Lưu metadata ảnh thất bại: ${msg}`);
   }
 
-  return inserted as CloudPhoto;
+  return normalizePhotoRow(inserted as Partial<CloudPhoto>);
+}
+
+export async function updateCloudPhotoWish(
+  photoId: string,
+  caption: string,
+  wish: string,
+): Promise<CloudPhoto> {
+  const client = getClient();
+  if (!client) throw new Error('Chưa cấu hình Supabase.');
+
+  const cleanCaption = caption.trim().replace(/\s+/g, ' ').slice(0, 60);
+  const cleanWish = wish.trim().replace(/\s+/g, ' ').slice(0, 240);
+
+  const { data, error } = await client
+    .from(PHOTO_TABLE)
+    .update({ caption: cleanCaption, wish: cleanWish })
+    .eq('id', photoId)
+    .select(PHOTO_SELECT)
+    .single();
+
+  if (isMissingWishColumnError(error)) {
+    throw new Error(
+      'Cơ sở dữ liệu Supabase chưa có cột wish. Hãy chạy: alter table public.noel_photos add column if not exists wish text not null default \'\' check (char_length(wish) <= 240);',
+    );
+  }
+  if (error || !data) {
+    throw new Error(`Không lưu được lời chúc: ${error?.message ?? 'Lỗi không xác định.'}`);
+  }
+  return normalizePhotoRow(data as Partial<CloudPhoto>);
 }
 
 export async function deleteCloudPhoto(photo: CloudPhoto): Promise<void> {

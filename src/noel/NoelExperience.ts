@@ -11,7 +11,7 @@ import {
   type RgbTuple,
 } from './christmasPalettes.ts';
 import { LuxuryGiftBox } from './LuxuryGiftBox.ts';
-import { PhotoGalaxy, type GalaxyMode } from './PhotoGalaxy.ts';
+import { PhotoGalaxy, type GalaxyMode, type PhotoItem } from './PhotoGalaxy.ts';
 
 const DESKTOP_HERO_COUNT = 24000;
 const MOBILE_HERO_COUNT = 14000;
@@ -550,8 +550,8 @@ export class NoelExperience {
     this.resize();
   }
 
-  public async loadPhotos(urlsOrFilenames: string[]): Promise<void> {
-    await this.photoGalaxy.loadInitialPhotos(urlsOrFilenames);
+  public async loadPhotos(items: Array<string | PhotoItem>): Promise<void> {
+    await this.photoGalaxy.loadInitialPhotos(items);
   }
 
   public async addUserPhotos(files: FileList): Promise<number> {
@@ -1111,6 +1111,20 @@ export class NoelExperience {
     this.targetGalaxyMix = 1;
     this.targetFocusDim = 1;
     return this.photoGalaxy.focusNearest(this.camera);
+  }
+
+  public toggleWishUnlock(): boolean {
+    const unlocked = this.photoGalaxy.toggleWishUnlock(this.camera);
+    if (this.photoGalaxy.getMode() === 'focus') {
+      this.interactiveMode = 'focus';
+      this.targetGalaxyMix = 1;
+      this.targetFocusDim = 1;
+    }
+    return unlocked;
+  }
+
+  public isWishUnlocked(): boolean {
+    return this.photoGalaxy.isWishUnlocked();
   }
 
   public getPhotoCount(): number {

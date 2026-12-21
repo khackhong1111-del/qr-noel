@@ -107,12 +107,14 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
   let lastStableGesture: HandGesture = 'NONE';
   let disposed = false;
 
-  // Touch/mouse tap fallback state (zero visible UI)
+  // Touch/mouse tap & long-press fallback state (zero visible UI)
   let pointerDownX = 0;
   let pointerDownY = 0;
   let pointerDownMs = 0;
   let lastTapMs = 0;
   let singleTapTimer: number | null = null;
+  let longPressTimer: number | null = null;
+  let longPressFired = false;
   let autoAudioAttached = false;
 
   const onFirstAudioPointerDown = (e: PointerEvent): void => {
@@ -160,6 +162,13 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
     if (e.key === 'm' || e.key === 'M') {
       detachAutoAudio();
       audio.toggleMute();
+    } else if ((e.key === ' ' || e.key === 'Enter') && phase2Active) {
+      e.preventDefault();
+      const unlocked = experience.toggleWishUnlock();
+      syncLockedPanels();
+      if (unlocked) {
+        audio.playWishUnlockChime();
+      }
     }
   };
 
@@ -227,6 +236,16 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
       experience.nextChristmasMood();
     }
 
+    if (upd.binocularsTriggered) {
+      const unlocked = experience.toggleWishUnlock();
+      syncLockedPanels();
+      if (unlocked) {
+        audio.playWishUnlockChime();
+      }
+      lastStableGesture = upd.gesture;
+      return;
+    }
+
     if (!upd.handDetected) {
       experience.setHandOrbit(upd.smoothX, upd.smoothY, false);
       lastStableGesture = 'NONE';
@@ -258,13 +277,46 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
     lastStableGesture = upd.gesture;
   });
 
+  const clearLongPress = (): void => {
+    if (longPressTimer !== null) {
+      window.clearTimeout(longPressTimer);
+      longPressTimer = null;
+    }
+  };
+
   const onCanvasPointerDown = (e: PointerEvent): void => {
     pointerDownX = e.clientX;
     pointerDownY = e.clientY;
     pointerDownMs = performance.now();
+    longPressFired = false;
+    clearLongPress();
+
+    if (phase2Active && !disposed) {
+      longPressTimer = window.setTimeout(() => {
+        longPressTimer = null;
+        if (disposed || !phase2Active) return;
+        longPressFired = true;
+        const unlocked = experience.toggleWishUnlock();
+        syncLockedPanels();
+        if (unlocked) {
+          audio.playWishUnlockChime();
+        }
+      }, 450);
+    }
+  };
+
+  const onCanvasPointerMove = (e: PointerEvent): void => {
+    if (longPressTimer !== null && Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY) >= 10) {
+      clearLongPress();
+    }
   };
 
   const onCanvasPointerUp = (e: PointerEvent): void => {
+    clearLongPress();
+    if (longPressFired) {
+      longPressFired = false;
+      return;
+    }
     if (!phase2Active || disposed) return;
     const now = performance.now();
     const duration = now - pointerDownMs;
@@ -344,7 +396,13 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
     }
 
     if (gallery.photos.length > 0) {
-      await experience.loadPhotos(gallery.photos.map((p) => p.public_url));
+      await experience.loadPhotos(
+        gallery.photos.map((p) => ({
+          url: p.public_url,
+          title: p.caption || undefined,
+          wish: p.wish || p.caption || undefined,
+        })),
+      );
     } else {
       await experience.loadPhotos(manifest.photos);
     }
@@ -352,6 +410,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
 
   openGiftBtn.addEventListener('click', beginIntro);
   canvas.addEventListener('pointerdown', onCanvasPointerDown);
+  canvas.addEventListener('pointermove', onCanvasPointerMove);
   canvas.addEventListener('pointerup', onCanvasPointerUp);
 
   let rafId = 0;
@@ -380,8 +439,10 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
         window.clearTimeout(singleTapTimer);
         singleTapTimer = null;
       }
+      clearLongPress();
       openGiftBtn.removeEventListener('click', beginIntro);
       canvas.removeEventListener('pointerdown', onCanvasPointerDown);
+      canvas.removeEventListener('pointermove', onCanvasPointerMove);
       canvas.removeEventListener('pointerup', onCanvasPointerUp);
       detachAutoAudio();
       window.removeEventListener('keydown', onKeyDown);

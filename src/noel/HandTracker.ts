@@ -1,6 +1,6 @@
 import { resolvePublicAsset } from '../router.ts';
 
-export type HandGesture = 'NONE' | 'FIST' | 'OPEN_PALM' | 'PINCH' | 'PEACE';
+export type HandGesture = 'NONE' | 'FIST' | 'OPEN_PALM' | 'PINCH' | 'PEACE' | 'BINOCULARS';
 
 export interface NormalizedLandmark {
   x: number;
@@ -15,6 +15,7 @@ export interface HandTrackingUpdate {
   smoothX: number;
   smoothY: number;
   peaceTriggered: boolean;
+  binocularsTriggered: boolean;
 }
 
 export type HandStartResult =
@@ -118,10 +119,70 @@ export function classifyHandLandmarks(landmarks: NormalizedLandmark[]): HandGest
   return 'NONE';
 }
 
+export function isBinocularLensHand(landmarks: NormalizedLandmark[]): boolean {
+  if (landmarks.length < 21) return false;
+
+  const wrist = landmarks[0];
+  const middleMcp = landmarks[9];
+  const palmSize = Math.max(0.05, dist2D(wrist, middleMcp));
+
+  const thumbTip = landmarks[4];
+  const indexDip = landmarks[7];
+  const indexTip = landmarks[8];
+  const indexPip = landmarks[6];
+  const middleTip = landmarks[12];
+  const middlePip = landmarks[10];
+  const ringTip = landmarks[16];
+  const ringPip = landmarks[14];
+  const pinkyTip = landmarks[20];
+  const pinkyPip = landmarks[18];
+
+  // Style B: OK-ring lens (thumb tip touching index tip)
+  const ringRatio = dist2D(thumbTip, indexTip) / palmSize;
+  if (ringRatio < 0.52) {
+    return true;
+  }
+
+  // Style A: Hollow C/O binocular barrel (fingers curled into tube)
+  const indexExt = dist2D(indexTip, wrist) > dist2D(indexPip, wrist) * 1.15;
+  const middleExt = dist2D(middleTip, wrist) > dist2D(middlePip, wrist) * 1.15;
+  const ringExt = dist2D(ringTip, wrist) > dist2D(ringPip, wrist) * 1.15;
+  const pinkyExt = dist2D(pinkyTip, wrist) > dist2D(pinkyPip, wrist) * 1.15;
+  const extCount = Number(indexExt) + Number(middleExt) + Number(ringExt) + Number(pinkyExt);
+  const barrelGap =
+    Math.min(dist2D(thumbTip, indexDip), dist2D(thumbTip, middleTip)) / palmSize;
+
+  return extCount <= 1 && barrelGap < 0.85;
+}
+
+export function classifyMultiHandLandmarks(hands: NormalizedLandmark[][]): HandGesture {
+  const valid = hands.filter((h) => h.length >= 21);
+  if (valid.length === 0) return 'NONE';
+
+  if (valid.length >= 2) {
+    const h0 = valid[0];
+    const h1 = valid[1];
+    if (isBinocularLensHand(h0) && isBinocularLensHand(h1)) {
+      const cx0 = (h0[0].x + h0[9].x) * 0.5;
+      const cy0 = (h0[0].y + h0[9].y) * 0.5;
+      const cx1 = (h1[0].x + h1[9].x) * 0.5;
+      const cy1 = (h1[0].y + h1[9].y) * 0.5;
+      const dx = Math.abs(cx0 - cx1);
+      const dy = Math.abs(cy0 - cy1);
+      if (dx >= 0.08 && dx <= 0.78 && dy <= 0.30) {
+        return 'BINOCULARS';
+      }
+    }
+  }
+
+  return classifyHandLandmarks(valid[0]);
+}
+
 export class GestureDebouncer {
   private readonly alpha: number;
   private readonly debounceMs: number;
   private readonly peaceCooldownMs: number;
+  private readonly binocularsCooldownMs: number;
 
   private smoothX = 0.5;
   private smoothY = 0.5;
@@ -130,11 +191,18 @@ export class GestureDebouncer {
   private candidateSinceMs = 0;
   private stableGesture: HandGesture = 'NONE';
   private lastPeaceTriggerMs = -Infinity;
+  private lastBinocularsTriggerMs = -Infinity;
 
-  constructor(alpha = 0.22, debounceMs = 200, peaceCooldownMs = 1200) {
+  constructor(
+    alpha = 0.22,
+    debounceMs = 200,
+    peaceCooldownMs = 1200,
+    binocularsCooldownMs = 1400,
+  ) {
     this.alpha = alpha;
     this.debounceMs = debounceMs;
     this.peaceCooldownMs = peaceCooldownMs;
+    this.binocularsCooldownMs = binocularsCooldownMs;
   }
 
   public reset(): void {
@@ -185,6 +253,16 @@ export class GestureDebouncer {
       this.lastPeaceTriggerMs = nowMs;
     }
 
+    let binocularsTriggered = false;
+    if (
+      this.stableGesture === 'BINOCULARS' &&
+      prevStable !== 'BINOCULARS' &&
+      nowMs - this.lastBinocularsTriggerMs >= this.binocularsCooldownMs
+    ) {
+      binocularsTriggered = true;
+      this.lastBinocularsTriggerMs = nowMs;
+    }
+
     return {
       rawGesture,
       gesture: this.stableGesture,
@@ -192,6 +270,7 @@ export class GestureDebouncer {
       smoothX: this.smoothX,
       smoothY: this.smoothY,
       peaceTriggered,
+      binocularsTriggered,
     };
   }
 }
@@ -265,7 +344,7 @@ async function createLandmarkerWithFallback(): Promise<{
           const landmarker = await visionMod.HandLandmarker.createFromOptions(vision, {
             baseOptions: { modelAssetPath: modelUrl, delegate },
             runningMode: 'VIDEO',
-            numHands: 1,
+            numHands: 2,
           });
           return { landmarker, delegate };
         } catch (err) {
@@ -286,7 +365,7 @@ export class HandTracker {
   private readonly previewCanvas: HTMLCanvasElement | null;
   private readonly previewCtx: CanvasRenderingContext2D | null;
   private readonly onUpdate: (update: HandTrackingUpdate) => void;
-  private readonly debouncer = new GestureDebouncer(0.22, 340, 1200);
+  private readonly debouncer = new GestureDebouncer(0.22, 340, 1200, 1400);
   private readonly detectIntervalMs: number;
 
   private video: HTMLVideoElement | null = null;
@@ -583,19 +662,32 @@ export class HandTracker {
         this.lastDetectMs = nowMs;
         this.lastVideoTime = video.currentTime;
         this.lastTimestampMs = nowMs;
+        let validHands: NormalizedLandmark[][] = [];
         try {
           const result = this.landmarker.detectForVideo(video, nowMs);
-          if (result.landmarks.length > 0 && result.landmarks[0].length >= 21) {
-            handLandmarks = result.landmarks[0];
+          validHands = result.landmarks.filter((h) => h.length >= 21);
+          if (validHands.length > 0) {
+            handLandmarks = validHands[0];
           }
         } catch (err) {
           console.warn('[HandTracker] detectForVideo error:', err);
         }
 
-        if (handLandmarks) {
-          const rawGesture = classifyHandLandmarks(handLandmarks);
-          const palmX = 1 - (handLandmarks[0].x + handLandmarks[9].x) * 0.5;
-          const palmY = (handLandmarks[0].y + handLandmarks[9].y) * 0.5;
+        if (validHands.length > 0) {
+          const rawGesture = classifyMultiHandLandmarks(validHands);
+          let palmX: number;
+          let palmY: number;
+          if (validHands.length >= 2) {
+            const cx0 = (validHands[0][0].x + validHands[0][9].x) * 0.5;
+            const cy0 = (validHands[0][0].y + validHands[0][9].y) * 0.5;
+            const cx1 = (validHands[1][0].x + validHands[1][9].x) * 0.5;
+            const cy1 = (validHands[1][0].y + validHands[1][9].y) * 0.5;
+            palmX = 1 - (cx0 + cx1) * 0.5;
+            palmY = (cy0 + cy1) * 0.5;
+          } else {
+            palmX = 1 - (validHands[0][0].x + validHands[0][9].x) * 0.5;
+            palmY = (validHands[0][0].y + validHands[0][9].y) * 0.5;
+          }
           this.onUpdate(this.debouncer.update(rawGesture, palmX, palmY, true, nowMs));
         } else {
           this.onUpdate(this.debouncer.update('NONE', 0.5, 0.5, false, nowMs));
