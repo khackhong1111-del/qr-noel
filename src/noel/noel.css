@@ -17,11 +17,7 @@
   width: 100%;
   height: 100%;
   touch-action: none;
-  cursor: grab;
-}
-
-.noel-canvas:active {
-  cursor: grabbing;
+  cursor: default;
 }
 
 /* Luxury Christmas Entry Overlay (live snowfall, bokeh & gift box remain crisp behind) */

@@ -857,7 +857,7 @@ export class PhotoGalaxy {
         wish: item.wish,
         orbitRadius: Math.min(8.8, orbitRadius),
         orbitAngle,
-        orbitSpeed: 0.11 + (i % 3) * 0.025,
+        orbitSpeed: 0.045 + (i % 3) * 0.012,
         baseY,
         bobPhase: i * 1.17,
         bobAmp: 0.28 + (i % 3) * 0.1,
@@ -915,20 +915,33 @@ export class PhotoGalaxy {
     return bestIdx;
   }
 
-  public updateAim(
-    camera: THREE.Camera,
-    pointerActive: boolean,
-    ndcX: number,
-    ndcY: number,
-  ): number {
-    if (this.mode !== 'galaxy') {
+  public updateCenterSpotlight(camera: THREE.Camera): number {
+    if (this.mode !== 'galaxy' || this.cards.length === 0) {
       this.hoveredIndex = -1;
       return -1;
     }
-    this.hoveredIndex = pointerActive
-      ? this.pickCardAtNdc(ndcX, ndcY, camera, 0.28)
-      : this.pickCardAtNdc(0, 0, camera, 0.65);
-    return this.hoveredIndex;
+
+    let bestIdx = -1;
+    let bestScore = Infinity;
+    for (let i = 0; i < this.cards.length; i += 1) {
+      const card = this.cards[i];
+      if (!card.group.visible) continue;
+      this._proj.copy(card.group.position).project(camera);
+      if (this._proj.z < -1 || this._proj.z > 1) continue;
+      const rawDist = Math.hypot(this._proj.x, this._proj.y);
+      if (rawDist > 0.72) continue;
+      const score =
+        rawDist +
+        (this._proj.z + 1) * 0.14 -
+        (i === this.hoveredIndex ? 0.09 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+
+    this.hoveredIndex = bestIdx;
+    return bestIdx;
   }
 
   public getHoveredIndex(): number {
@@ -945,23 +958,12 @@ export class PhotoGalaxy {
     return this.focusedIndex;
   }
 
-  public focusAimedOrNearest(
-    camera: THREE.Camera,
-    pointerActive = false,
-    ndcX = 0,
-    ndcY = 0,
-  ): number {
+  public focusAimedOrNearest(camera: THREE.Camera): number {
     if (this.cards.length === 0) return 0;
-    let chosen = -1;
-    if (pointerActive) {
-      chosen = this.pickCardAtNdc(ndcX, ndcY, camera, 0.34);
-    }
-    if (chosen < 0) {
-      chosen =
-        this.hoveredIndex >= 0
-          ? this.hoveredIndex
-          : this.pickCardAtNdc(0, 0, camera, 0.85);
-    }
+    const chosen =
+      this.hoveredIndex >= 0
+        ? this.hoveredIndex
+        : this.updateCenterSpotlight(camera);
     if (chosen < 0) {
       return this.focusNearest(camera);
     }
@@ -1056,10 +1058,10 @@ export class PhotoGalaxy {
         const y = card.baseY + Math.sin(time * 0.9 + card.bobPhase) * card.bobAmp;
         this._targetPos.set(Math.cos(a) * r, y, Math.sin(a) * r);
         const isHovered = this.mode === 'galaxy' && i === this.hoveredIndex;
-        targetScale = this.mode === 'focus' ? 0.65 : isHovered ? 1.18 : 1.0;
-        targetFrameEmissive = this.mode === 'focus' ? 0.3 : isHovered ? 1.38 : 0.78;
+        targetScale = this.mode === 'focus' ? 0.65 : isHovered ? 1.22 : 0.96;
+        targetFrameEmissive = this.mode === 'focus' ? 0.3 : isHovered ? 1.42 : 0.68;
         targetOpacity = this.mode === 'focus' ? 0.38 : 0.96;
-        targetTint = this.mode === 'focus' ? 0.32 : isHovered ? 0.64 : 0.5;
+        targetTint = this.mode === 'focus' ? 0.32 : isHovered ? 0.65 : 0.45;
       }
 
       card.group.position.lerp(this._targetPos, isFocused ? kPos * 1.35 : kPos);

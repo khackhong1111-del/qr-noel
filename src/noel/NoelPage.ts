@@ -227,11 +227,11 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
 
     if (!phase2Active) {
       experience.setHandOrbit(upd.smoothX, upd.smoothY, false);
-      experience.setHandPointer(0.5, 0.5, false);
+      experience.setOrbitSlowdown(false);
       return;
     }
 
-    experience.setHandPointer(upd.pointerX, upd.pointerY, upd.pointerActive);
+    experience.setOrbitSlowdown(upd.pointerActive);
     experience.setHandOrbit(upd.smoothX, upd.smoothY, upd.orbitActive);
 
     if (upd.peaceTriggered) {
@@ -249,7 +249,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
 
     if (!upd.handDetected) {
       experience.setHandOrbit(upd.smoothX, upd.smoothY, false);
-      experience.setHandPointer(0.5, 0.5, false);
+      experience.setOrbitSlowdown(false);
       return;
     }
 

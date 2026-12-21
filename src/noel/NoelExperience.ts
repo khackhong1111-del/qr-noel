@@ -348,39 +348,6 @@ const HERO_FRAGMENT_SHADER = /* glsl */ `
   }
 `;
 
-const RETICLE_VERTEX_SHADER = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const RETICLE_FRAGMENT_SHADER = /* glsl */ `
-  uniform float uTime;
-  uniform float uLocked;
-  varying vec2 vUv;
-
-  void main() {
-    vec2 p = vUv * 2.0 - 1.0;
-    float r = length(p);
-    if (r > 1.0) discard;
-
-    float targetR = mix(0.66, 0.56, uLocked);
-    float ring = exp(-pow((r - targetR) * 18.0, 2.0)) * mix(0.55, 0.95, uLocked);
-
-    float ax = abs(p.x);
-    float ay = abs(p.y);
-    float star = exp(-ax * 16.0 - ay * 3.2) + exp(-ay * 16.0 - ax * 3.2);
-    float core = exp(-r * r * 14.0);
-    float pulse = 0.86 + 0.14 * sin(uTime * 3.2);
-
-    vec3 col = mix(vec3(0.95, 0.80, 0.45), vec3(1.0, 0.93, 0.72), uLocked);
-    float alpha = clamp((ring + star * 0.52 + core * 0.65) * pulse, 0.0, 1.0) * 0.88;
-    gl_FragColor = vec4(col, alpha);
-  }
-`;
-
 function seededRand(seed: number): () => number {
   let s = seed >>> 0;
   return () => {
@@ -421,10 +388,8 @@ export class NoelExperience {
   private readonly spiralOrbMat: THREE.MeshBasicMaterial;
   private readonly rimLight: THREE.DirectionalLight;
 
-  // Golden-framed memory photo galaxy (up to 20 photos) & 3D starlight pointer reticle
+  // Golden-framed memory photo galaxy (up to 20 photos)
   private readonly photoGalaxy = new PhotoGalaxy();
-  private readonly reticleMesh: THREE.Mesh;
-  private readonly reticleMat: THREE.ShaderMaterial;
 
   // Continuous warm Christmas color cycle
   private colorCyclePos = 0; // 0 = Warm Hearth Gold & Candlelight
@@ -452,12 +417,8 @@ export class NoelExperience {
   private handOrbitActive = false;
   private handTargetAzimuth = 0;
   private handTargetPolar = 1.44;
-  private handPointerActive = false;
-  private handPointerNdcX = 0;
-  private handPointerNdcY = 0;
-  private readonly _ptrRaycaster = new THREE.Raycaster();
-  private readonly _ptrNdc = new THREE.Vector2();
-  private readonly _ptrPos = new THREE.Vector3();
+  private orbitSlowdown = false;
+  private galaxyTime = 0;
   private elapsedSec = 0;
 
   // Event bindings
@@ -555,23 +516,6 @@ export class NoelExperience {
     this.scene.add(this.spiralOrb);
 
     this.scene.add(this.photoGalaxy.group);
-
-    this.reticleMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: { value: 0 },
-        uLocked: { value: 0 },
-      },
-      vertexShader: RETICLE_VERTEX_SHADER,
-      fragmentShader: RETICLE_FRAGMENT_SHADER,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    this.reticleMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.46), this.reticleMat);
-    this.reticleMesh.visible = false;
-    this.reticleMesh.renderOrder = 20;
-    this.scene.add(this.reticleMesh);
 
     this.applySampledPalette(this.colorCyclePos);
 
@@ -1220,22 +1164,15 @@ export class NoelExperience {
     }
   }
 
-  public setHandPointer(pointerX: number, pointerY: number, active: boolean): void {
-    this.handPointerActive = active;
-    this.handPointerNdcX = pointerX * 2 - 1;
-    this.handPointerNdcY = -(pointerY * 2 - 1);
+  public setOrbitSlowdown(active: boolean): void {
+    this.orbitSlowdown = active;
   }
 
   public selectAimedPhoto(): number {
     this.interactiveMode = 'focus';
     this.targetGalaxyMix = 1;
     this.targetFocusDim = 1;
-    return this.photoGalaxy.focusAimedOrNearest(
-      this.camera,
-      this.handPointerActive,
-      this.handPointerNdcX,
-      this.handPointerNdcY,
-    );
+    return this.photoGalaxy.focusAimedOrNearest(this.camera);
   }
 
   public focusPhotoAtClientPoint(clientX: number, clientY: number): boolean {
@@ -1279,6 +1216,8 @@ export class NoelExperience {
   public update(dtSec: number): void {
     const dt = Math.min(Math.max(dtSec, 0), 0.05);
     this.elapsedSec += dt;
+    this.galaxyTime +=
+      dt * (this.interactiveMode === 'galaxy' && this.orbitSlowdown ? 0.2 : 1.0);
 
     // Continuous smooth warm Christmas color transitions (plus swift glide when user triggers next mood)
     if (this.autoColorCycle) {
@@ -1317,12 +1256,12 @@ export class NoelExperience {
     } else if (
       !this.dragging &&
       this.interactiveMode !== 'focus' &&
-      !(this.interactiveMode === 'galaxy' && this.handPointerActive)
+      !(this.interactiveMode === 'galaxy' && this.orbitSlowdown)
     ) {
       this.targetAzimuth += dt * 0.12;
     }
 
-    const kCam = 1 - Math.exp(-5.0 * dt);
+    const kCam = 1 - Math.exp(-(this.handOrbitActive ? 3.4 : 5.0) * dt);
     this.orbitAzimuth = THREE.MathUtils.lerp(this.orbitAzimuth, this.targetAzimuth, kCam);
     this.orbitPolar = THREE.MathUtils.lerp(this.orbitPolar, this.targetPolar, kCam);
     this.orbitRadius = THREE.MathUtils.lerp(this.orbitRadius, this.targetRadius, kCam);
@@ -1337,33 +1276,10 @@ export class NoelExperience {
     this.camera.lookAt(0, lookY, 0);
 
     if (this.interactiveMode === 'galaxy') {
-      const hovered = this.photoGalaxy.updateAim(
-        this.camera,
-        this.handPointerActive,
-        this.handPointerNdcX,
-        this.handPointerNdcY,
-      );
-      if (this.handPointerActive) {
-        this._ptrRaycaster.setFromCamera(
-          this._ptrNdc.set(this.handPointerNdcX, this.handPointerNdcY),
-          this.camera,
-        );
-        this._ptrPos
-          .copy(this._ptrRaycaster.ray.origin)
-          .addScaledVector(this._ptrRaycaster.ray.direction, 6.4);
-        this.reticleMesh.position.copy(this._ptrPos);
-        this.reticleMesh.quaternion.copy(this.camera.quaternion);
-        this.reticleMat.uniforms.uTime.value = this.elapsedSec;
-        this.reticleMat.uniforms.uLocked.value = hovered >= 0 ? 1 : 0;
-        this.reticleMesh.visible = true;
-      } else {
-        this.reticleMesh.visible = false;
-      }
-    } else {
-      this.reticleMesh.visible = false;
+      this.photoGalaxy.updateCenterSpotlight(this.camera);
     }
 
-    this.photoGalaxy.update(dt, this.elapsedSec, this.camera);
+    this.photoGalaxy.update(dt, this.galaxyTime, this.camera);
 
     this.composer.render();
   }
@@ -1376,8 +1292,6 @@ export class NoelExperience {
     this.canvas.removeEventListener('wheel', this.boundWheel);
 
     this.photoGalaxy.dispose();
-    this.reticleMesh.geometry.dispose();
-    this.reticleMat.dispose();
     this.skyDome.geometry.dispose();
     this.skyMat.dispose();
     this.starPoints.geometry.dispose();

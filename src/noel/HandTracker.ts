@@ -459,8 +459,12 @@ export class GestureDebouncer {
         this.smoothY = frame.orbitY;
         this.initialized = true;
       } else {
-        this.smoothX += (frame.orbitX - this.smoothX) * this.alpha;
-        this.smoothY += (frame.orbitY - this.smoothY) * this.alpha;
+        const dx = frame.orbitX - this.smoothX;
+        const dy = frame.orbitY - this.smoothY;
+        if (Math.abs(dx) >= 0.004 || Math.abs(dy) >= 0.004) {
+          this.smoothX += dx * this.alpha;
+          this.smoothY += dy * this.alpha;
+        }
       }
     }
 
@@ -660,7 +664,7 @@ export class HandTracker {
   private readonly previewCanvas: HTMLCanvasElement | null;
   private readonly previewCtx: CanvasRenderingContext2D | null;
   private readonly onUpdate: (update: HandTrackingUpdate) => void;
-  private readonly debouncer = new GestureDebouncer(0.22, 340, 1200, 1400);
+  private readonly debouncer = new GestureDebouncer(0.16, 340, 1200, 1400);
   private readonly detectIntervalMs: number;
 
   private video: HTMLVideoElement | null = null;
