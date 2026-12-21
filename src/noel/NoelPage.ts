@@ -428,7 +428,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
   let rafId = 0;
   let lastNow = performance.now();
   const animate = (now: number): void => {
-    if (disposed) return;
+    if (disposed || document.hidden) return;
     rafId = requestAnimationFrame(animate);
     const dtSec = Math.min(Math.max(0, (now - lastNow) / 1000), 0.1);
     lastNow = now;
@@ -441,12 +441,27 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
 
     experience.update(dtSec);
   };
+
+  const onVisibilityChange = (): void => {
+    if (disposed) return;
+    if (document.hidden) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+      handTracker.setPaused(true);
+    } else {
+      lastNow = performance.now();
+      if (phase2Active) handTracker.setPaused(false);
+      if (!rafId) rafId = requestAnimationFrame(animate);
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
   rafId = requestAnimationFrame(animate);
 
   return {
     dispose(): void {
       disposed = true;
       cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (singleTapTimer !== null) {
         window.clearTimeout(singleTapTimer);
         singleTapTimer = null;

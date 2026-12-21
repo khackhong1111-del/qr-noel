@@ -143,7 +143,7 @@ function isBorderOrFinder(x: number, z: number, qrHalf: number): boolean {
   return inBorder || inTL || inTR || inBL;
 }
 
-function buildFloraLayout(qr: QrMatrixData): BuiltFloraData {
+function buildFloraLayout(qr: QrMatrixData, isMobile = false): BuiltFloraData {
   const rand = seededRand(20260719);
   const qrHalf = (qr.size - 1) / 2;
   const groundHalf = qr.size / 2 + qr.quietZone;
@@ -160,22 +160,23 @@ function buildFloraLayout(qr: QrMatrixData): BuiltFloraData {
     return r < 0.36 ? 0 : r < 0.72 ? 1 : 2;
   };
 
-  // 1. Uniform gap-free perimeter grass across ALL 4 sides + 3 Finder corners
-  const step = 1.15;
-  for (let gx = -groundHalf + 0.7; gx <= groundHalf - 0.7; gx += step) {
-    for (let gz = -groundHalf + 0.7; gz <= groundHalf - 0.7; gz += step) {
+  // 1. Clean airy perimeter grass (dramatically trimmed to avoid jagged clutter on mobile)
+  const step = isMobile ? 3.2 : 2.35;
+  const bladesPerCell = isMobile ? 1 : 2;
+  for (let gx = -groundHalf + 0.9; gx <= groundHalf - 0.9; gx += step) {
+    for (let gz = -groundHalf + 0.9; gz <= groundHalf - 0.9; gz += step) {
       if (!isBorderOrFinder(gx, gz, qrHalf)) continue;
-      for (let k = 0; k < 3; k += 1) {
-        const angle = (k / 3) * Math.PI * 2 + rand() * 0.9;
-        const spread = 0.16 + rand() * 0.32;
+      for (let k = 0; k < bladesPerCell; k += 1) {
+        const angle = (k / bladesPerCell) * Math.PI * 2 + rand() * 1.1;
+        const spread = 0.14 + rand() * 0.24;
         const roll = rand();
         const colorIdx: 0 | 1 | 2 | 3 = roll < 0.3 ? 0 : roll < 0.62 ? 1 : roll < 0.85 ? 2 : 3;
         grass.push({
-          x: gx + (rand() - 0.5) * 0.82,
-          z: gz + (rand() - 0.5) * 0.82,
+          x: gx + (rand() - 0.5) * 1.1,
+          z: gz + (rand() - 0.5) * 1.1,
           phase: rand() * Math.PI * 2,
-          heightFrac: 0.28 + rand() * 0.72,
-          widthScale: 0.82 + rand() * 0.54,
+          heightFrac: 0.22 + rand() * 0.58,
+          widthScale: 1.05 + rand() * 0.55,
           baseTiltX: Math.sin(angle) * spread,
           baseTiltZ: Math.cos(angle) * spread,
           yaw: angle,
@@ -186,8 +187,9 @@ function buildFloraLayout(qr: QrMatrixData): BuiltFloraData {
     }
   }
 
-  // 2. Organic INNER courtyard grass tufts clustering inside garden pockets
-  for (let i = 0; i < 360; i += 1) {
+  // 2. Sparse inner courtyard grass tufts near tree roots
+  const innerGrassCount = isMobile ? 32 : 72;
+  for (let i = 0; i < innerGrassCount; i += 1) {
     const p = INNER_POCKETS[i % INNER_POCKETS.length];
     const a = rand() * Math.PI * 2;
     const d = (0.32 + Math.pow(rand(), 0.7) * 0.85) * p.r;
@@ -195,15 +197,15 @@ function buildFloraLayout(qr: QrMatrixData): BuiltFloraData {
     const z = p.z + Math.sin(a) * d;
     if (Math.abs(x) > qrHalf - 1.5 || Math.abs(z) > qrHalf - 1.5) continue;
     const angle = rand() * Math.PI * 2;
-    const spread = 0.14 + rand() * 0.28;
+    const spread = 0.12 + rand() * 0.22;
     const roll = rand();
     const colorIdx: 0 | 1 | 2 | 3 = roll < 0.28 ? 0 : roll < 0.58 ? 1 : roll < 0.82 ? 2 : 3;
     grass.push({
       x,
       z,
       phase: rand() * Math.PI * 2,
-      heightFrac: 0.24 + rand() * 0.62,
-      widthScale: 0.8 + rand() * 0.5,
+      heightFrac: 0.22 + rand() * 0.52,
+      widthScale: 1.0 + rand() * 0.45,
       baseTiltX: Math.sin(angle) * spread,
       baseTiltZ: Math.cos(angle) * spread,
       yaw: angle,
@@ -212,123 +214,130 @@ function buildFloraLayout(qr: QrMatrixData): BuiltFloraData {
     });
   }
 
-  // 3. Flowering organic shrubs (~160): border clusters + inner tree-root pockets
-  for (let i = 0; i < 92; i += 1) {
-    const side = i % 4;
-    const along = (rand() - 0.5) * (groundHalf * 1.88);
-    const out = qrHalf - 0.8 + rand() * 4.0;
-    const x = side === 1 ? out : side === 3 ? -out : along;
-    const z = side === 2 ? out : side === 0 ? -out : along;
-    shrubs.push({
-      x,
-      z,
-      scale: 0.68 + rand() * 0.76,
-      heightMul: 0.58 + rand() * 0.42,
-      yaw: rand() * Math.PI * 2,
-      tiltX: 0,
-      tiltZ: 0,
-      phase: rand() * Math.PI * 2,
-      colorIdx: pickColor3(),
-      isInner: false,
-    });
-  }
-  for (let i = 0; i < 68; i += 1) {
-    const p = INNER_POCKETS[i % INNER_POCKETS.length];
-    const a = rand() * Math.PI * 2;
-    const d = (0.4 + rand() * 0.72) * p.r;
-    shrubs.push({
-      x: p.x + Math.cos(a) * d,
-      z: p.z + Math.sin(a) * d,
-      scale: 0.62 + rand() * 0.65,
-      heightMul: 0.55 + rand() * 0.4,
-      yaw: rand() * Math.PI * 2,
-      tiltX: 0,
-      tiltZ: 0,
-      phase: rand() * Math.PI * 2,
-      colorIdx: pickColor3(),
-      isInner: true,
-    });
-  }
-
-  // 4. Arching 5-frond botanical ferns (~180): woodland inner pockets + border rim
-  for (let i = 0; i < 100; i += 1) {
-    const side = i % 4;
-    const along = (rand() - 0.5) * (groundHalf * 1.84);
-    const out = qrHalf - 1.2 + rand() * 4.1;
-    const x = side === 1 ? out : side === 3 ? -out : along;
-    const z = side === 2 ? out : side === 0 ? -out : along;
-    ferns.push({
-      x,
-      z,
-      scale: 0.85 + rand() * 0.8,
-      heightMul: 0.78 + rand() * 0.55,
-      yaw: rand() * Math.PI * 2,
-      tiltX: 0,
-      tiltZ: 0,
-      phase: rand() * Math.PI * 2,
-      colorIdx: pickColor3(),
-      isInner: false,
-    });
-  }
-  for (let i = 0; i < 80; i += 1) {
-    const p = INNER_POCKETS[i % INNER_POCKETS.length];
-    const a = rand() * Math.PI * 2;
-    const d = (0.35 + rand() * 0.8) * p.r;
-    ferns.push({
-      x: p.x + Math.cos(a) * d,
-      z: p.z + Math.sin(a) * d,
-      scale: 0.8 + rand() * 0.75,
-      heightMul: 0.75 + rand() * 0.5,
-      yaw: rand() * Math.PI * 2,
-      tiltX: 0,
-      tiltZ: 0,
-      phase: rand() * Math.PI * 2,
-      colorIdx: pickColor3(),
-      isInner: true,
-    });
-  }
-
-  // 5. Real 3D 5-petal blooming flowers (~260): border drifts + vibrant inner meadow drifts
-  for (let i = 0; i < 130; i += 1) {
+  // 3. Flowering organic shrubs (border + inner tree-root pockets)
+  const borderShrubCount = isMobile ? 20 : 36;
+  for (let i = 0; i < borderShrubCount; i += 1) {
     const side = i % 4;
     const along = (rand() - 0.5) * (groundHalf * 1.86);
-    const out = qrHalf - 1.4 + rand() * 4.2;
+    const out = qrHalf - 0.7 + rand() * 3.8;
+    const x = side === 1 ? out : side === 3 ? -out : along;
+    const z = side === 2 ? out : side === 0 ? -out : along;
+    shrubs.push({
+      x,
+      z,
+      scale: 0.74 + rand() * 0.72,
+      heightMul: 0.58 + rand() * 0.38,
+      yaw: rand() * Math.PI * 2,
+      tiltX: 0,
+      tiltZ: 0,
+      phase: rand() * Math.PI * 2,
+      colorIdx: pickColor3(),
+      isInner: false,
+    });
+  }
+  const innerShrubCount = isMobile ? 14 : 24;
+  for (let i = 0; i < innerShrubCount; i += 1) {
+    const p = INNER_POCKETS[i % INNER_POCKETS.length];
+    const a = rand() * Math.PI * 2;
+    const d = (0.4 + rand() * 0.7) * p.r;
+    shrubs.push({
+      x: p.x + Math.cos(a) * d,
+      z: p.z + Math.sin(a) * d,
+      scale: 0.68 + rand() * 0.6,
+      heightMul: 0.55 + rand() * 0.36,
+      yaw: rand() * Math.PI * 2,
+      tiltX: 0,
+      tiltZ: 0,
+      phase: rand() * Math.PI * 2,
+      colorIdx: pickColor3(),
+      isInner: true,
+    });
+  }
+
+  // 4. Arching 5-frond botanical ferns
+  const borderFernCount = isMobile ? 16 : 32;
+  for (let i = 0; i < borderFernCount; i += 1) {
+    const side = i % 4;
+    const along = (rand() - 0.5) * (groundHalf * 1.84);
+    const out = qrHalf - 1.1 + rand() * 3.9;
+    const x = side === 1 ? out : side === 3 ? -out : along;
+    const z = side === 2 ? out : side === 0 ? -out : along;
+    ferns.push({
+      x,
+      z,
+      scale: 0.9 + rand() * 0.75,
+      heightMul: 0.78 + rand() * 0.5,
+      yaw: rand() * Math.PI * 2,
+      tiltX: 0,
+      tiltZ: 0,
+      phase: rand() * Math.PI * 2,
+      colorIdx: pickColor3(),
+      isInner: false,
+    });
+  }
+  const innerFernCount = isMobile ? 12 : 24;
+  for (let i = 0; i < innerFernCount; i += 1) {
+    const p = INNER_POCKETS[i % INNER_POCKETS.length];
+    const a = rand() * Math.PI * 2;
+    const d = (0.35 + rand() * 0.78) * p.r;
+    ferns.push({
+      x: p.x + Math.cos(a) * d,
+      z: p.z + Math.sin(a) * d,
+      scale: 0.85 + rand() * 0.7,
+      heightMul: 0.75 + rand() * 0.45,
+      yaw: rand() * Math.PI * 2,
+      tiltX: 0,
+      tiltZ: 0,
+      phase: rand() * Math.PI * 2,
+      colorIdx: pickColor3(),
+      isInner: true,
+    });
+  }
+
+  // 5. Real 3D 5-petal blooming flowers
+  const borderFlowerCount = isMobile ? 20 : 44;
+  for (let i = 0; i < borderFlowerCount; i += 1) {
+    const side = i % 4;
+    const along = (rand() - 0.5) * (groundHalf * 1.84);
+    const out = qrHalf - 1.3 + rand() * 4.0;
     const x = side === 1 ? out : side === 3 ? -out : along;
     const z = side === 2 ? out : side === 0 ? -out : along;
     flowers.push({
       x,
       z,
-      scale: 0.85 + rand() * 0.65,
-      heightMul: 1.15 + rand() * 1.25,
+      scale: 0.95 + rand() * 0.6,
+      heightMul: 1.05 + rand() * 1.05,
+      yaw: rand() * Math.PI * 2,
+      tiltX: (rand() - 0.5) * 0.2,
+      tiltZ: (rand() - 0.5) * 0.2,
+      phase: rand() * Math.PI * 2,
+      colorIdx: pickColor3(),
+      isInner: false,
+    });
+  }
+  const innerFlowerCount = isMobile ? 18 : 40;
+  for (let i = 0; i < innerFlowerCount; i += 1) {
+    const p = INNER_POCKETS[i % INNER_POCKETS.length];
+    const a = rand() * Math.PI * 2;
+    const d = (0.35 + rand() * 0.85) * p.r;
+    flowers.push({
+      x: p.x + Math.cos(a) * d,
+      z: p.z + Math.sin(a) * d,
+      scale: 0.92 + rand() * 0.6,
+      heightMul: 1.0 + rand() * 0.95,
       yaw: rand() * Math.PI * 2,
       tiltX: (rand() - 0.5) * 0.22,
       tiltZ: (rand() - 0.5) * 0.22,
       phase: rand() * Math.PI * 2,
       colorIdx: pickColor3(),
-      isInner: false,
-    });
-  }
-  for (let i = 0; i < 130; i += 1) {
-    const p = INNER_POCKETS[i % INNER_POCKETS.length];
-    const a = rand() * Math.PI * 2;
-    const d = (0.35 + rand() * 0.9) * p.r;
-    flowers.push({
-      x: p.x + Math.cos(a) * d,
-      z: p.z + Math.sin(a) * d,
-      scale: 0.85 + rand() * 0.65,
-      heightMul: 1.1 + rand() * 1.15,
-      yaw: rand() * Math.PI * 2,
-      tiltX: (rand() - 0.5) * 0.24,
-      tiltZ: (rand() - 0.5) * 0.24,
-      phase: rand() * Math.PI * 2,
-      colorIdx: pickColor3(),
       isInner: true,
     });
   }
 
-  // 6. Woodland toadstool mushrooms (~70) tucked under inner tree roots & shaded corners
-  for (let i = 0; i < 70; i += 1) {
-    const isInner = i < 48;
+  // 6. Woodland toadstool mushrooms tucked under inner tree roots & shaded corners
+  const mushroomCount = isMobile ? 12 : 24;
+  for (let i = 0; i < mushroomCount; i += 1) {
+    const isInner = i < Math.ceil(mushroomCount * 0.7);
     let x = 0;
     let z = 0;
     if (isInner) {
@@ -341,32 +350,33 @@ function buildFloraLayout(qr: QrMatrixData): BuiltFloraData {
       const corner = i % 3;
       const cx = corner === 1 ? qrHalf - 3.6 : -qrHalf + 3.6;
       const cz = corner === 2 ? qrHalf - 3.6 : -qrHalf + 3.6;
-      x = cx + (rand() - 0.5) * 5.2;
-      z = cz + (rand() - 0.5) * 5.2;
+      x = cx + (rand() - 0.5) * 4.8;
+      z = cz + (rand() - 0.5) * 4.8;
     }
     mushrooms.push({
       x,
       z,
-      scale: 0.65 + rand() * 0.72,
-      heightMul: 0.85 + rand() * 0.55,
+      scale: 0.7 + rand() * 0.65,
+      heightMul: 0.85 + rand() * 0.5,
       yaw: rand() * Math.PI * 2,
-      tiltX: (rand() - 0.5) * 0.16,
-      tiltZ: (rand() - 0.5) * 0.16,
+      tiltX: (rand() - 0.5) * 0.14,
+      tiltZ: (rand() - 0.5) * 0.14,
       phase: rand() * Math.PI * 2,
       colorIdx: pickColor3(),
       isInner,
     });
   }
 
-  // 7. Smooth flat garden pebbles (~90) framing inner pockets & stepping stones
-  for (let i = 0; i < 90; i += 1) {
+  // 7. Smooth flat garden pebbles framing inner pockets & stepping stones
+  const pebbleCount = isMobile ? 18 : 36;
+  for (let i = 0; i < pebbleCount; i += 1) {
     const p = INNER_POCKETS[i % INNER_POCKETS.length];
     const a = rand() * Math.PI * 2;
     const d = (0.55 + rand() * 0.75) * p.r;
     pebbles.push({
       x: p.x + Math.cos(a) * d,
       z: p.z + Math.sin(a) * d,
-      scale: 0.55 + rand() * 0.78,
+      scale: 0.62 + rand() * 0.72,
       heightMul: 0.28 + rand() * 0.22,
       yaw: rand() * Math.PI * 2,
       tiltX: 0,
@@ -527,15 +537,17 @@ export class FloraSystem {
   private toSeason: SeasonId;
   private morphElapsed = 1.1;
   private morphProgress = 1;
+  private lastStaticDv = -1;
+  private staticDirty = true;
 
   private readonly _dummy = new THREE.Object3D();
   private readonly _color = new THREE.Color();
   private readonly _color2 = new THREE.Color();
 
-  constructor(qr: QrMatrixData, initialSeason: SeasonId) {
+  constructor(qr: QrMatrixData, initialSeason: SeasonId, isMobile = false) {
     this.fromSeason = initialSeason;
     this.toSeason = initialSeason;
-    this.data = buildFloraLayout(qr);
+    this.data = buildFloraLayout(qr, isMobile);
 
     // A. Sculpted organic flowering shrubs
     this.shrubGeom = new THREE.IcosahedronGeometry(0.75, 1);
@@ -643,8 +655,8 @@ export class FloraSystem {
     this.pebbleMesh.receiveShadow = true;
     this.pebbleMesh.frustumCulled = false;
 
-    // E. Full-perimeter & inner meadow swaying grass
-    this.grassGeom = new THREE.ConeGeometry(0.18, 1.0, 3);
+    // E. Soft stylized perimeter & inner meadow swaying grass (wider cone = crisp, non-jagged)
+    this.grassGeom = new THREE.ConeGeometry(0.24, 0.92, 4);
     this.grassGeom.translate(0, 0.5, 0);
     this.grassMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -675,6 +687,7 @@ export class FloraSystem {
       this.toSeason = target;
       this.morphElapsed = 1.1;
       this.morphProgress = 1;
+      this.staticDirty = true;
       return;
     }
     if (target === this.toSeason && this.morphProgress >= 1) return;
@@ -682,6 +695,7 @@ export class FloraSystem {
     this.toSeason = target;
     this.morphElapsed = 0;
     this.morphProgress = 0;
+    this.staticDirty = true;
   }
 
   public update(dt: number, time: number, dv: number): void {
@@ -786,40 +800,44 @@ export class FloraSystem {
     this.centerMesh.instanceMatrix.needsUpdate = true;
     if (this.headMesh.instanceColor) this.headMesh.instanceColor.needsUpdate = true;
 
-    // 4. Woodland toadstool mushrooms & smooth garden pebbles
-    for (let i = 0; i < this.data.mushrooms.length; i += 1) {
-      const m = this.data.mushrooms[i];
-      this._dummy.position.set(m.x, 0, m.z);
-      this._dummy.rotation.set(m.tiltX, m.yaw, m.tiltZ);
-      this._dummy.scale.set(m.scale * dv, Math.max(0.001, m.scale * m.heightMul * dv), m.scale * dv);
-      this._dummy.updateMatrix();
-      this.mushStemMesh.setMatrixAt(i, this._dummy.matrix);
-      this.mushCapMesh.setMatrixAt(i, this._dummy.matrix);
-      lerpColorHex(
-        this._color,
-        fromPal.mushroomCap[m.colorIdx],
-        toPal.mushroomCap[m.colorIdx],
-        envBlend,
-        this._color2,
-      );
-      this.mushCapMesh.setColorAt(i, this._color);
-    }
-    this.mushStemMesh.instanceMatrix.needsUpdate = true;
-    this.mushCapMesh.instanceMatrix.needsUpdate = true;
-    if (this.mushCapMesh.instanceColor) this.mushCapMesh.instanceColor.needsUpdate = true;
+    // 4. Static woodland toadstool mushrooms & garden pebbles (upload only when morphing/fading)
+    if (this.staticDirty || this.morphProgress < 1 || Math.abs(dv - this.lastStaticDv) > 0.002) {
+      this.staticDirty = false;
+      this.lastStaticDv = dv;
+      for (let i = 0; i < this.data.mushrooms.length; i += 1) {
+        const m = this.data.mushrooms[i];
+        this._dummy.position.set(m.x, 0, m.z);
+        this._dummy.rotation.set(m.tiltX, m.yaw, m.tiltZ);
+        this._dummy.scale.set(m.scale * dv, Math.max(0.001, m.scale * m.heightMul * dv), m.scale * dv);
+        this._dummy.updateMatrix();
+        this.mushStemMesh.setMatrixAt(i, this._dummy.matrix);
+        this.mushCapMesh.setMatrixAt(i, this._dummy.matrix);
+        lerpColorHex(
+          this._color,
+          fromPal.mushroomCap[m.colorIdx],
+          toPal.mushroomCap[m.colorIdx],
+          envBlend,
+          this._color2,
+        );
+        this.mushCapMesh.setColorAt(i, this._color);
+      }
+      this.mushStemMesh.instanceMatrix.needsUpdate = true;
+      this.mushCapMesh.instanceMatrix.needsUpdate = true;
+      if (this.mushCapMesh.instanceColor) this.mushCapMesh.instanceColor.needsUpdate = true;
 
-    for (let i = 0; i < this.data.pebbles.length; i += 1) {
-      const p = this.data.pebbles[i];
-      this._dummy.position.set(p.x, 0, p.z);
-      this._dummy.rotation.set(0, p.yaw, 0);
-      this._dummy.scale.set(p.scale * dv, Math.max(0.001, p.heightMul * dv), p.scale * 0.82 * dv);
-      this._dummy.updateMatrix();
-      this.pebbleMesh.setMatrixAt(i, this._dummy.matrix);
-      lerpColorHex(this._color, fromPal.pebbles[p.colorIdx], toPal.pebbles[p.colorIdx], envBlend, this._color2);
-      this.pebbleMesh.setColorAt(i, this._color);
+      for (let i = 0; i < this.data.pebbles.length; i += 1) {
+        const p = this.data.pebbles[i];
+        this._dummy.position.set(p.x, 0, p.z);
+        this._dummy.rotation.set(0, p.yaw, 0);
+        this._dummy.scale.set(p.scale * dv, Math.max(0.001, p.heightMul * dv), p.scale * 0.82 * dv);
+        this._dummy.updateMatrix();
+        this.pebbleMesh.setMatrixAt(i, this._dummy.matrix);
+        lerpColorHex(this._color, fromPal.pebbles[p.colorIdx], toPal.pebbles[p.colorIdx], envBlend, this._color2);
+        this.pebbleMesh.setColorAt(i, this._color);
+      }
+      this.pebbleMesh.instanceMatrix.needsUpdate = true;
+      if (this.pebbleMesh.instanceColor) this.pebbleMesh.instanceColor.needsUpdate = true;
     }
-    this.pebbleMesh.instanceMatrix.needsUpdate = true;
-    if (this.pebbleMesh.instanceColor) this.pebbleMesh.instanceColor.needsUpdate = true;
 
     // 5. Multi-zone swaying grass (uniform perimeter + inner meadow pockets)
     for (let i = 0; i < this.data.grass.length; i += 1) {

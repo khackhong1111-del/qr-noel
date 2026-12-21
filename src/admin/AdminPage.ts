@@ -6,7 +6,10 @@ import {
   fetchPhotosByOwnerId,
   getCurrentUserSession,
   isCloudConfigured,
+  isSupportedMediaFile,
+  isVideoMediaUrl,
   MAX_PHOTOS_PER_USER,
+  replaceMyPhotoMedia,
   setUserActiveStatus,
   signInUser,
   signOutUser,
@@ -47,6 +50,7 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
   let moderatingUser: OwnerUserSummary | null = null;
   let moderatingPhotos: CloudPhoto[] = [];
   let editingPhotoId: string | null = null;
+  let replacingPhotoId: string | null = null;
   let session: UserSessionState = {
     signedIn: false,
     email: null,
@@ -133,16 +137,16 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
 
   const handleBatchUpload = async (fileList: FileList | File[]): Promise<void> => {
     if (busy || !session.profile || !session.profile.is_active) return;
-    const images = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
-    if (images.length === 0) {
-      setStatus('Vui lòng chọn file ảnh (JPG, PNG, WebP).', true);
+    const mediaFiles = Array.from(fileList).filter((f) => isSupportedMediaFile(f));
+    if (mediaFiles.length === 0) {
+      setStatus('Vui lòng chọn ảnh (JPG, PNG, WebP) hoặc video (MP4, WebM, MOV ≤ 15 MB).', true);
       return;
     }
 
     const maxLimit = session.profile.max_photos || MAX_PHOTOS_PER_USER;
     const remaining = Math.max(0, maxLimit - myPhotos.length);
     if (remaining === 0) {
-      setStatus(`Đã đủ ${maxLimit}/${maxLimit} ảnh. Xóa bớt ảnh cũ trước khi tải thêm.`, true);
+      setStatus(`Đã đủ ${maxLimit}/${maxLimit} mục. Xóa bớt hoặc bấm "Thay" để đổi sang video/ảnh mới.`, true);
       return;
     }
 
@@ -150,8 +154,8 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
     const wishInput = container.querySelector<HTMLTextAreaElement>('#admin-wish-input');
     const baseCaption = captionInput?.value.trim().slice(0, 60) ?? '';
     const baseWish = wishInput?.value.trim().slice(0, 240) ?? '';
-    const batch = images.slice(0, remaining);
-    const skipped = images.length - batch.length;
+    const batch = mediaFiles.slice(0, remaining);
+    const skipped = mediaFiles.length - batch.length;
 
     busy = true;
     render();
@@ -159,16 +163,16 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
 
     for (let i = 0; i < batch.length; i += 1) {
       if (disposed) return;
-      setStatus(`Đang nén & tải ảnh ${i + 1}/${batch.length}...`);
+      setStatus(`Đang xử lý & tải ${i + 1}/${batch.length}...`);
       try {
         const created = await uploadMyPhoto(batch[i], baseCaption, baseWish);
         myPhotos.push(created);
         uploadedCount += 1;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Lỗi tải ảnh.';
+        const msg = err instanceof Error ? err.message : 'Lỗi tải file.';
         busy = false;
         await refreshOwnerUsers();
-        setStatus(`Đã tải ${uploadedCount}/${batch.length} ảnh — lỗi: ${msg}`, true);
+        setStatus(`Đã tải ${uploadedCount}/${batch.length} mục — lỗi: ${msg}`, true);
         render();
         return;
       }
@@ -176,22 +180,26 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
 
     busy = false;
     await refreshOwnerUsers();
-    const extraNote = skipped > 0 ? ` (bỏ qua ${skipped} ảnh vì chạm trần ${maxLimit})` : '';
-    setStatus(`Đã tải thành công ${uploadedCount} ảnh${extraNote}!`);
+    const extraNote = skipped > 0 ? ` (bỏ qua ${skipped} mục vì chạm trần ${maxLimit})` : '';
+    setStatus(`Đã tải thành công ${uploadedCount} ảnh/video${extraNote}!`);
     render();
   };
 
-  const renderPhotoGrid = (photos: CloudPhoto[], attrName: string): string => {
+  const renderPhotoGrid = (photos: CloudPhoto[], attrName: string, allowReplace = false): string => {
     if (photos.length === 0) {
-      return `<div class="admin-empty">Chưa có ảnh nào trong bộ này.</div>`;
+      return `<div class="admin-empty">Chưa có ảnh hoặc video nào trong bộ này.</div>`;
     }
     return `<div class="admin-grid">${photos
       .map((p, idx) => {
         const isEditing = editingPhotoId === p.id;
+        const isVideo = isVideoMediaUrl(p.public_url);
+        const mediaHtml = isVideo
+          ? `<video src="${escapeHtml(p.public_url)}" muted loop playsinline preload="metadata"></video><span class="admin-media-badge">VIDEO</span>`
+          : `<img src="${escapeHtml(p.public_url)}" alt="${escapeHtml(p.caption || `Ảnh ${idx + 1}`)}" loading="lazy" />`;
         return `
         <article class="admin-photo-tile">
           <div class="admin-photo-thumb">
-            <img src="${escapeHtml(p.public_url)}" alt="${escapeHtml(p.caption || `Ảnh ${idx + 1}`)}" loading="lazy" />
+            ${mediaHtml}
             <span class="admin-photo-index">#${idx + 1}</span>
           </div>
           ${
@@ -231,8 +239,13 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
               <button class="admin-btn admin-btn-sm" type="button" data-edit-id="${escapeHtml(p.id)}" ${busy ? 'disabled' : ''}>
                 ✏️ Lời chúc
               </button>
+              ${
+                allowReplace
+                  ? `<button class="admin-btn admin-btn-sm" type="button" data-replace-id="${escapeHtml(p.id)}" ${busy ? 'disabled' : ''}>🔄 Thay</button>`
+                  : ''
+              }
               <button class="admin-btn admin-btn-danger admin-btn-sm" type="button" ${attrName}="${escapeHtml(p.id)}" ${busy ? 'disabled' : ''}>
-                Xóa ảnh
+                Xóa
               </button>
             </div>
           `
@@ -562,10 +575,10 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
             </form>
           </section>
 
-          <!-- Personal 20-Photo Gallery -->
+          <!-- Personal 20-Photo / Video Gallery -->
           <section class="admin-card">
             <div class="admin-header-row" style="margin-bottom:10px">
-              <h2 class="admin-title" style="font-size:19px; margin:0">📸 Bộ ảnh của tôi (${myPhotos.length}/${maxLimit})</h2>
+              <h2 class="admin-title" style="font-size:19px; margin:0">📸🎬 Bộ ảnh &amp; video của tôi (${myPhotos.length}/${maxLimit})</h2>
             </div>
 
             <div class="admin-upload-row">
@@ -579,24 +592,25 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
                 ${isFull || busy ? 'disabled' : ''}
               />
               <button id="admin-pick-btn" class="admin-btn admin-btn-gold" type="button" ${isFull || busy ? 'disabled' : ''}>
-                ${isFull ? `Đã đủ ${maxLimit}/${maxLimit} ảnh` : '＋ Tải ảnh lên'}
+                ${isFull ? `Đã đủ ${maxLimit}/${maxLimit} mục` : '＋ Tải ảnh / video'}
               </button>
-              <input id="admin-file-input" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden />
+              <input id="admin-file-input" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" multiple hidden />
+              <input id="admin-replace-input" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" hidden />
             </div>
             <textarea
               id="admin-wish-input"
               class="admin-input admin-textarea"
               maxlength="240"
               style="margin-top:10px; width:100%"
-              placeholder="Lời chúc riêng cho ảnh (mở khóa bằng cử chỉ tay ống nhòm, tối đa 240 ký tự)"
+              placeholder="Lời chúc riêng (mở khóa bằng cử chỉ tay ống nhòm, tối đa 240 ký tự)"
               ${isFull || busy ? 'disabled' : ''}
             ></textarea>
 
             <div id="admin-dropzone" class="admin-dropzone${isFull || busy ? ' disabled' : ''}">
               ${
                 isFull
-                  ? `Đã đạt trần tối đa ${maxLimit} ảnh của riêng bạn. Xóa bớt ảnh cũ để tải ảnh mới.`
-                  : `Kéo thả ảnh vào đây hoặc bấm "＋ Tải ảnh lên" (còn ${maxLimit - myPhotos.length} chỗ trống • tự nén vuông 900×900 JPG)`
+                  ? `Đã đạt trần ${maxLimit} ảnh/video. Bấm "🔄 Thay" trên từng thẻ để đổi sang video/ảnh mới, hoặc xóa bớt.`
+                  : `Kéo thả ảnh/video vào đây hoặc bấm "＋ Tải ảnh / video" (còn ${maxLimit - myPhotos.length} chỗ • ảnh tự nén 720×720 JPG • video MP4/WebM/MOV ≤ 15 MB)`
               }
             </div>
 
@@ -604,7 +618,7 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
               ${escapeHtml(statusMsg)}
             </div>
 
-            ${renderPhotoGrid(myPhotos, 'data-delete-id')}
+            ${renderPhotoGrid(myPhotos, 'data-delete-id', true)}
           </section>
 
           ${renderOwnerSection()}
@@ -652,6 +666,7 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
 
     const pickBtn = container.querySelector<HTMLButtonElement>('#admin-pick-btn');
     const fileInput = container.querySelector<HTMLInputElement>('#admin-file-input');
+    const replaceInput = container.querySelector<HTMLInputElement>('#admin-replace-input');
     const dropzone = container.querySelector<HTMLDivElement>('#admin-dropzone');
 
     pickBtn?.addEventListener('click', () => {
@@ -662,6 +677,39 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
         void handleBatchUpload(fileInput.files);
       }
       fileInput.value = '';
+    });
+    replaceInput?.addEventListener('change', () => {
+      const file = replaceInput.files?.[0];
+      const targetId = replacingPhotoId;
+      replaceInput.value = '';
+      replacingPhotoId = null;
+      if (!file || !targetId || busy) return;
+      const target = myPhotos.find((p) => p.id === targetId);
+      if (!target) return;
+      busy = true;
+      setStatus(`Đang thay bằng "${file.name}"...`);
+      render();
+      void replaceMyPhotoMedia(target, file)
+        .then((updated) => {
+          if (disposed) return;
+          myPhotos = myPhotos.map((p) => (p.id === updated.id ? updated : p));
+          busy = false;
+          setStatus(`Đã thay mục thành ${isVideoMediaUrl(updated.public_url) ? 'video' : 'ảnh'} mới!`);
+          render();
+        })
+        .catch((err) => {
+          if (disposed) return;
+          busy = false;
+          setStatus(err instanceof Error ? err.message : 'Thay file thất bại.', true);
+          render();
+        });
+    });
+    container.querySelectorAll<HTMLButtonElement>('button[data-replace-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (busy) return;
+        replacingPhotoId = btn.dataset.replaceId ?? null;
+        replaceInput?.click();
+      });
     });
     if (dropzone && !isFull && !busy) {
       dropzone.addEventListener('click', () => fileInput?.click());

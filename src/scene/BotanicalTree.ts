@@ -5,7 +5,7 @@ import {
   type SeasonId,
 } from '../seasons/seasonConfigs.ts';
 
-const SPRIG_COUNT = 3200;
+const SPRIG_COUNT = 1400;
 const MORPH_DURATION_SEC = 1.1;
 
 interface Vec3 {
@@ -723,26 +723,27 @@ function createBarkTexture(): THREE.CanvasTexture {
 }
 
 function createLeafSprigTexture(): THREE.CanvasTexture {
-  const size = 512;
+  const size = 256;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
   const rand = seededRand(998811);
   ctx.clearRect(0, 0, size, size);
+  ctx.scale(size / 512, size / 512);
 
-  const cx = size / 2;
-  const cy = size / 2;
+  const cx = 256;
+  const cy = 256;
 
-  // 26 intricately layered overlapping pointed leaves / blossom petals with subtle midribs
-  for (let i = 0; i < 26; i += 1) {
-    const angle = (i / 26) * Math.PI * 2 + (rand() - 0.5) * 0.32;
-    const dist = i < 7 ? rand() * 44 : 52 + rand() * 96;
+  // 18 layered overlapping pointed leaves / blossom petals (cleaner edges, less shimmer on mobile)
+  for (let i = 0; i < 18; i += 1) {
+    const angle = (i / 18) * Math.PI * 2 + (rand() - 0.5) * 0.32;
+    const dist = i < 5 ? rand() * 44 : 52 + rand() * 92;
     const lx = cx + Math.cos(angle) * dist;
     const ly = cy + Math.sin(angle) * dist;
-    const leafLen = 58 + rand() * 48;
-    const leafWid = 30 + rand() * 24;
-    const tone = i < 7 ? Math.floor(172 + rand() * 34) : Math.floor(214 + rand() * 41);
+    const leafLen = 68 + rand() * 48;
+    const leafWid = 38 + rand() * 26;
+    const tone = i < 5 ? Math.floor(178 + rand() * 34) : Math.floor(216 + rand() * 39);
 
     ctx.save();
     ctx.translate(lx, ly);
@@ -756,29 +757,21 @@ function createLeafSprigTexture(): THREE.CanvasTexture {
     ctx.closePath();
     ctx.fill();
 
-    // Delicate central midrib vein for botanical close-up richness
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(-leafLen * 0.22, 0);
-    ctx.lineTo(leafLen * 0.48, 0);
-    ctx.stroke();
-
-    // Soft darkened edge contour for layered separation
-    ctx.strokeStyle = 'rgba(130, 120, 125, 0.16)';
-    ctx.lineWidth = 1.6;
+    // Soft darkened edge contour for clean botanical separation
+    ctx.strokeStyle = 'rgba(130, 120, 125, 0.14)';
+    ctx.lineWidth = 2.0;
     ctx.stroke();
     ctx.restore();
   }
 
-  // Soft painter filler cluster near center
+  // Soft painter filler cluster near center so fewer cards stay lush & full
   for (let i = 0; i < 10; i += 1) {
     const a = rand() * Math.PI * 2;
-    const d = rand() * 64;
+    const d = rand() * 62;
     const tone = Math.floor(224 + rand() * 31);
     ctx.fillStyle = `rgb(${tone}, ${tone}, ${tone})`;
     ctx.beginPath();
-    ctx.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, 30 + rand() * 24, 0, Math.PI * 2);
+    ctx.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, 38 + rand() * 26, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -815,6 +808,8 @@ export class BotanicalTree {
 
   private readonly startPoses: SprigPose[];
   private readonly currentPoses: SprigPose[];
+  private readonly activeSprigCount: number;
+  private readonly leafScaleBoost: number;
   private fromSeason: SeasonId;
   private toSeason: SeasonId;
   private morphElapsed = MORPH_DURATION_SEC;
@@ -823,9 +818,11 @@ export class BotanicalTree {
   private readonly _dummy = new THREE.Object3D();
   private readonly _color = new THREE.Color();
 
-  constructor(initialSeason: SeasonId) {
+  constructor(initialSeason: SeasonId, isMobile = false) {
     this.fromSeason = initialSeason;
     this.toSeason = initialSeason;
+    this.activeSprigCount = isMobile ? 850 : SPRIG_COUNT;
+    this.leafScaleBoost = isMobile ? 1.38 : 1.24;
 
     this.barkTex = createBarkTexture();
     this.trunkGroups = {
@@ -872,6 +869,7 @@ export class BotanicalTree {
       opacity: 1,
     });
     this.leafMesh = new THREE.InstancedMesh(this.leafGeom, this.leafMat, SPRIG_COUNT);
+    this.leafMesh.count = this.activeSprigCount;
     this.leafMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.leafMesh.castShadow = true;
     this.leafMesh.receiveShadow = true;
@@ -998,10 +996,10 @@ export class BotanicalTree {
       }
     }
 
-    // Morph 2,100 feathery foliage sprigs across seasonal groves with gentle wind sway
+    // Morph airy painterly foliage sprigs across seasonal groves with gentle wind sway
     this.leafMat.opacity = decorVisibility;
     const targetPoses = PRECOMPUTED_POSES[this.toSeason];
-    for (let i = 0; i < SPRIG_COUNT; i += 1) {
+    for (let i = 0; i < this.activeSprigCount; i += 1) {
       const sp = this.startPoses[i];
       const tp = targetPoses[i];
       const cp = this.currentPoses[i];
@@ -1028,7 +1026,7 @@ export class BotanicalTree {
 
       this._dummy.position.set(cp.x + windX, cp.y * decorVisibility, cp.z + windZ);
       this._dummy.rotation.set(cp.rotX + flutter, cp.rotY, cp.rotZ + flutter * 0.8);
-      this._dummy.scale.setScalar(Math.max(0.001, cp.scale * decorVisibility));
+      this._dummy.scale.setScalar(Math.max(0.001, cp.scale * this.leafScaleBoost * decorVisibility));
       this._dummy.updateMatrix();
       this.leafMesh.setMatrixAt(i, this._dummy.matrix);
 

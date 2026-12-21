@@ -240,14 +240,14 @@ create policy "User deletes own photos or owner"
   to authenticated
   using (owner_id = auth.uid() or public.is_owner());
 
--- 4. Tạo public bucket noel-photos (tối đa 5MB/file, chỉ nhận ảnh JPG/PNG/WebP)
+-- 4. Tạo public bucket noel-photos (tối đa 15MB/file, nhận ảnh JPG/PNG/WebP và video MP4/WebM/MOV)
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'noel-photos',
   'noel-photos',
   true,
-  5242880,
-  array['image/jpeg', 'image/png', 'image/webp']
+  15728640,
+  array['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm', 'video/quicktime']
 )
 on conflict (id) do update
 set

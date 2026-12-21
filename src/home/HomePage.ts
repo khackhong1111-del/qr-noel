@@ -376,7 +376,7 @@ export function mountHomePage(container: HTMLElement, routeParams: NoelRoutePara
   let rafId = 0;
   let lastNow = performance.now();
   const animate = (now: number): void => {
-    if (disposed) return;
+    if (disposed || document.hidden) return;
     rafId = requestAnimationFrame(animate);
     const dtMs = Math.min(Math.max(0, now - lastNow), 100);
     lastNow = now;
@@ -391,12 +391,25 @@ export function mountHomePage(container: HTMLElement, routeParams: NoelRoutePara
 
     updateProgressBars();
   };
+
+  const onVisibilityChange = (): void => {
+    if (disposed) return;
+    if (document.hidden) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    } else {
+      lastNow = performance.now();
+      if (!rafId) rafId = requestAnimationFrame(animate);
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
   rafId = requestAnimationFrame(animate);
 
   return {
     dispose(): void {
       disposed = true;
       cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (debounceTimer !== null) {
         window.clearTimeout(debounceTimer);
       }

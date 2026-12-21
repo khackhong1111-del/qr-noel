@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
-const SPARK_COUNT = 280;
+const SPARK_COUNT = 120;
 const BOX_SCALE = 0.88;
 
 const SHAFT_VERTEX_SHADER = /* glsl */ `
@@ -431,7 +431,7 @@ export class LuxuryGiftBox {
     this.velvetBumpTex = createVelvetBumpTexture();
     const envMap = this.envTarget ? this.envTarget.texture : null;
 
-    // Mobile uses single-BRDF MeshStandardMaterial (keeping PMREM gold & velvet bumpMap) for locked 60 FPS
+    // Lite devices use single-BRDF MeshStandardMaterial without bumpMap overhead
     this.velvetMat = isMobile
       ? new THREE.MeshStandardMaterial({
           color: 0x5c0e1b,
@@ -439,8 +439,6 @@ export class LuxuryGiftBox {
           emissiveIntensity: 0.28,
           roughness: 0.7,
           metalness: 0.05,
-          bumpMap: this.velvetBumpTex,
-          bumpScale: 0.012,
           envMap,
           envMapIntensity: 0.9,
           transparent: false,
@@ -585,7 +583,9 @@ export class LuxuryGiftBox {
     this.group.add(this.giftPointLight);
 
     // Volumetric golden light shaft emerging cleanly from the hollow opening
-    const shaftGeom = this.trackGeom(new THREE.CylinderGeometry(0.92, 0.40, 3.05, 36, 1, true));
+    const shaftGeom = this.trackGeom(
+      new THREE.CylinderGeometry(0.92, 0.40, 3.05, isMobile ? 18 : 36, 1, true),
+    );
     this.shaftMat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
@@ -652,8 +652,8 @@ export class LuxuryGiftBox {
     this.floorMesh.renderOrder = 1;
     this.group.add(this.floorMesh);
 
-    // Rising 24k gold micro-sparks spiraling out of the hollow chamber (140 mobile / 280 desktop)
-    const sparkBundle = this.buildRisingSparks(pixelRatio, isMobile ? 140 : SPARK_COUNT);
+    // Rising 24k gold micro-sparks spiraling out of the hollow chamber (60 lite / 120 desktop)
+    const sparkBundle = this.buildRisingSparks(pixelRatio, isMobile ? 60 : SPARK_COUNT);
     this.sparkPoints = sparkBundle.points;
     this.sparkMat = sparkBundle.material;
     this.group.add(this.sparkPoints);

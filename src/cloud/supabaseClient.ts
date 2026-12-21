@@ -3,6 +3,39 @@ import { sanitizeUserSlug } from '../router.ts';
 
 export const MAX_PHOTOS_PER_USER = 20;
 export const MAX_CLOUD_PHOTOS = MAX_PHOTOS_PER_USER;
+export const MAX_VIDEO_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
+
+const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|ogv)(?:[?#].*)?$/i;
+
+export function isVideoMediaUrl(url: string): boolean {
+  return VIDEO_EXT_RE.test(url.trim());
+}
+
+export function isSupportedVideoFile(file: File): boolean {
+  if (file.type === 'video/mp4' || file.type === 'video/webm' || file.type === 'video/quicktime') {
+    return true;
+  }
+  return /\.(mp4|webm|mov)$/i.test(file.name);
+}
+
+export function isSupportedImageFile(file: File): boolean {
+  return file.type === 'image/jpeg' || file.type === 'image/png' || file.type === 'image/webp';
+}
+
+export function isSupportedMediaFile(file: File): boolean {
+  return isSupportedImageFile(file) || isSupportedVideoFile(file);
+}
+
+function getVideoUploadMeta(file: File): { ext: string; contentType: string } {
+  const lowerName = file.name.toLowerCase();
+  if (file.type === 'video/webm' || lowerName.endsWith('.webm')) {
+    return { ext: 'webm', contentType: 'video/webm' };
+  }
+  if (file.type === 'video/quicktime' || lowerName.endsWith('.mov')) {
+    return { ext: 'mov', contentType: 'video/quicktime' };
+  }
+  return { ext: 'mp4', contentType: 'video/mp4' };
+}
 
 const PHOTO_BUCKET = 'noel-photos';
 const PHOTO_TABLE = 'noel_photos';
@@ -390,13 +423,32 @@ function createSafeUuid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+async function prepareMediaPayload(
+  file: File,
+): Promise<{ blob: Blob; ext: string; contentType: string }> {
+  if (isSupportedVideoFile(file)) {
+    if (file.size > MAX_VIDEO_SIZE_BYTES) {
+      throw new Error(
+        `Video "${file.name}" vượt quá giới hạn 15 MB (${(file.size / 1024 / 1024).toFixed(1)} MB). Hãy nén ngắn 5–15 giây (720p MP4).`,
+      );
+    }
+    const { ext, contentType } = getVideoUploadMeta(file);
+    return { blob: file, ext, contentType };
+  }
+  if (!isSupportedImageFile(file)) {
+    throw new Error(`Định dạng không hỗ trợ: ${file.name}. Chỉ nhận JPG, PNG, WebP, MP4, WebM, MOV.`);
+  }
+  const jpegBlob = await compressImageToSquareJpeg(file, 720, 0.82);
+  return { blob: jpegBlob, ext: 'jpg', contentType: 'image/jpeg' };
+}
+
 export async function uploadMyPhoto(file: File, caption = '', wish = ''): Promise<CloudPhoto> {
   const client = getClient();
   if (!client) throw new Error('Chưa cấu hình Supabase.');
 
   const session = await getCurrentUserSession();
   if (!session.signedIn || !session.userId || !session.profile) {
-    throw new Error('Vui lòng đăng nhập và tạo mã @slug trước khi tải ảnh.');
+    throw new Error('Vui lòng đăng nhập và tạo mã @slug trước khi tải ảnh/video.');
   }
   if (!session.profile.is_active) {
     throw new Error('Tài khoản đang tạm khóa bởi Chủ Tổng.');
@@ -405,22 +457,22 @@ export async function uploadMyPhoto(file: File, caption = '', wish = ''): Promis
   const maxLimit = session.profile.max_photos || MAX_PHOTOS_PER_USER;
   const existing = await fetchMyPhotos(session.userId);
   if (existing.length >= maxLimit) {
-    throw new Error(`Bạn đã đạt giới hạn tối đa ${maxLimit} ảnh.`);
+    throw new Error(`Bạn đã đạt giới hạn tối đa ${maxLimit} ảnh/video.`);
   }
 
-  const jpegBlob = await compressImageToSquareJpeg(file, 900, 0.86);
-  // Strictly isolate every user's uploads inside users/<auth.uid()>/<uuid>.jpg
-  const storagePath = `users/${session.userId}/${createSafeUuid()}.jpg`;
+  const payload = await prepareMediaPayload(file);
+  // Strictly isolate every user's uploads inside users/<auth.uid()>/<uuid>.<ext>
+  const storagePath = `users/${session.userId}/${createSafeUuid()}.${payload.ext}`;
 
   const { error: uploadErr } = await client.storage
     .from(PHOTO_BUCKET)
-    .upload(storagePath, jpegBlob, {
-      contentType: 'image/jpeg',
+    .upload(storagePath, payload.blob, {
+      contentType: payload.contentType,
       cacheControl: '3600',
       upsert: false,
     });
   if (uploadErr) {
-    throw new Error(`Tải ảnh lên kho thất bại: ${uploadErr.message}`);
+    throw new Error(`Tải lên kho thất bại: ${uploadErr.message}`);
   }
 
   const { data: pubData } = client.storage.from(PHOTO_BUCKET).getPublicUrl(storagePath);
@@ -462,17 +514,75 @@ export async function uploadMyPhoto(file: File, caption = '', wish = ''): Promis
 
   if (dbErr || !inserted) {
     await client.storage.from(PHOTO_BUCKET).remove([storagePath]);
-    const msg = dbErr?.message ?? 'Không lưu được thông tin ảnh.';
+    const msg = dbErr?.message ?? 'Không lưu được thông tin ảnh/video.';
     if (msg.includes('PHOTO_LIMIT_REACHED')) {
-      throw new Error(`Bạn đã đạt giới hạn tối đa ${maxLimit} ảnh.`);
+      throw new Error(`Bạn đã đạt giới hạn tối đa ${maxLimit} ảnh/video.`);
     }
     if (msg.includes('ACCOUNT_DISABLED')) {
       throw new Error('Tài khoản đang tạm khóa.');
     }
-    throw new Error(`Lưu metadata ảnh thất bại: ${msg}`);
+    throw new Error(`Lưu metadata thất bại: ${msg}`);
   }
 
   return normalizePhotoRow(inserted as Partial<CloudPhoto>);
+}
+
+export async function replaceMyPhotoMedia(existing: CloudPhoto, file: File): Promise<CloudPhoto> {
+  const client = getClient();
+  if (!client) throw new Error('Chưa cấu hình Supabase.');
+
+  const session = await getCurrentUserSession();
+  if (!session.signedIn || !session.userId || !session.profile) {
+    throw new Error('Vui lòng đăng nhập lại trước khi thay ảnh/video.');
+  }
+  if (!session.profile.is_active) {
+    throw new Error('Tài khoản đang tạm khóa bởi Chủ Tổng.');
+  }
+
+  const payload = await prepareMediaPayload(file);
+  const newPath = `users/${session.userId}/${createSafeUuid()}.${payload.ext}`;
+
+  const { error: uploadErr } = await client.storage
+    .from(PHOTO_BUCKET)
+    .upload(newPath, payload.blob, {
+      contentType: payload.contentType,
+      cacheControl: '3600',
+      upsert: false,
+    });
+  if (uploadErr) {
+    throw new Error(`Tải file thay thế thất bại: ${uploadErr.message}`);
+  }
+
+  const { data: pubData } = client.storage.from(PHOTO_BUCKET).getPublicUrl(newPath);
+  const newUrl = pubData.publicUrl;
+
+  let { data: updated, error: dbErr } = await client
+    .from(PHOTO_TABLE)
+    .update({ storage_path: newPath, public_url: newUrl })
+    .eq('id', existing.id)
+    .select(PHOTO_SELECT)
+    .single();
+
+  if (isMissingWishColumnError(dbErr)) {
+    const legacy = await client
+      .from(PHOTO_TABLE)
+      .update({ storage_path: newPath, public_url: newUrl })
+      .eq('id', existing.id)
+      .select(PHOTO_SELECT_LEGACY)
+      .single();
+    updated = legacy.data as typeof updated;
+    dbErr = legacy.error;
+  }
+
+  if (dbErr || !updated) {
+    await client.storage.from(PHOTO_BUCKET).remove([newPath]);
+    throw new Error(`Không cập nhật được mục này: ${dbErr?.message ?? 'Lỗi không xác định.'}`);
+  }
+
+  if (existing.storage_path && existing.storage_path !== newPath) {
+    await client.storage.from(PHOTO_BUCKET).remove([existing.storage_path]);
+  }
+  return normalizePhotoRow(updated as Partial<CloudPhoto>);
 }
 
 export async function updateCloudPhotoWish(

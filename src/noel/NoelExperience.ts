@@ -13,13 +13,15 @@ import {
 import { LuxuryGiftBox } from './LuxuryGiftBox.ts';
 import { PhotoGalaxy, type GalaxyMode, type PhotoItem } from './PhotoGalaxy.ts';
 
-const DESKTOP_HERO_COUNT = 24000;
-const MOBILE_HERO_COUNT = 14000;
-const DESKTOP_STAR_COUNT = 2600;
-const MOBILE_STAR_COUNT = 1800;
-const DESKTOP_SNOW_COUNT = 650;
-const MOBILE_SNOW_COUNT = 460;
-const BOKEH_COUNT = 64;
+const DESKTOP_HERO_COUNT = 14000;
+const MOBILE_HERO_COUNT = 5200;
+const DESKTOP_STAR_COUNT = 1400;
+const MOBILE_STAR_COUNT = 450;
+const DESKTOP_SNOW_COUNT = 360;
+const MOBILE_SNOW_COUNT = 120;
+const DESKTOP_BOKEH_COUNT = 36;
+const MOBILE_BOKEH_COUNT = 18;
+const BLOOM_SCALE = 0.35;
 const GIFT_BASE_Y = -3.85;
 const TREE_BASE_Y = -3.2;
 const TREE_HEIGHT = 7.85;
@@ -342,9 +344,10 @@ const HERO_FRAGMENT_SHADER = /* glsl */ `
     vec2 d = gl_PointCoord - 0.5;
     float r = length(d) * 2.0;
     if (r > 1.0) discard;
-    float core = exp(-r * r * 3.8);
-    vec3 col = vColor * (0.55 + 0.55 * core);
-    gl_FragColor = vec4(col, core * vAlpha);
+    float halo = exp(-r * r * 2.6);
+    float core = exp(-r * r * 4.8);
+    vec3 col = vColor * (0.62 + 0.58 * core);
+    gl_FragColor = vec4(col, (halo * 0.52 + core * 0.58) * vAlpha);
   }
 `;
 
@@ -365,8 +368,8 @@ export class NoelExperience {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
-  private readonly composer: EffectComposer;
-  private readonly bloomPass: UnrealBloomPass;
+  private readonly composer: EffectComposer | null;
+  private readonly bloomPass: UnrealBloomPass | null;
 
   // Sky dome, multi-layer stars, warm bokeh fairy lights & drifting snowfall
   private readonly skyDome: THREE.Mesh;
@@ -396,6 +399,8 @@ export class NoelExperience {
   private targetBoostJump = 0;
   private autoColorCycle = true;
   private currentMoodLabel = 'Ấm Áp Ánh Nến';
+  private paletteAccumSec = 0;
+  private readonly isMobile: boolean;
 
   // Interaction state
   private interactiveMode: GalaxyMode = 'tree';
@@ -444,10 +449,16 @@ export class NoelExperience {
 
     const isMobile =
       window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768;
+    this.isMobile = isMobile;
+    const lowCore =
+      typeof navigator !== 'undefined' &&
+      navigator.hardwareConcurrency > 0 &&
+      navigator.hardwareConcurrency <= 4;
+    const useLite = isMobile || lowCore;
     const heroCount = isMobile ? MOBILE_HERO_COUNT : DESKTOP_HERO_COUNT;
     const starCount = isMobile ? MOBILE_STAR_COUNT : DESKTOP_STAR_COUNT;
     const snowCount = isMobile ? MOBILE_SNOW_COUNT : DESKTOP_SNOW_COUNT;
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, isMobile ? 1.0 : 1.25);
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -457,7 +468,7 @@ export class NoelExperience {
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setClearColor(0x030308, 1);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.toneMappingExposure = isMobile ? 1.16 : 1.04;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x030308);
@@ -473,18 +484,27 @@ export class NoelExperience {
     this.rimLight.position.set(-7, 4, -8);
     this.scene.add(this.rimLight);
 
-    const w = canvas.parentElement?.clientWidth || window.innerWidth;
-    const h = canvas.parentElement?.clientHeight || window.innerHeight;
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5))),
-      0.40,
-      0.48,
-      0.62,
-    );
-    this.composer.addPass(this.bloomPass);
-    this.composer.addPass(new OutputPass());
+    // Bypass multi-pass UnrealBloomPass on mobile (saves 11+ full-screen passes per frame for 50-60 FPS)
+    if (isMobile) {
+      this.composer = null;
+      this.bloomPass = null;
+    } else {
+      const w = canvas.parentElement?.clientWidth || window.innerWidth;
+      const h = canvas.parentElement?.clientHeight || window.innerHeight;
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(
+          Math.max(1, Math.floor(w * BLOOM_SCALE)),
+          Math.max(1, Math.floor(h * BLOOM_SCALE)),
+        ),
+        0.40,
+        0.48,
+        0.62,
+      );
+      this.composer.addPass(this.bloomPass);
+      this.composer.addPass(new OutputPass());
+    }
 
     const skyBundle = this.buildSkyDome();
     this.skyDome = skyBundle.mesh;
@@ -496,7 +516,7 @@ export class NoelExperience {
     this.starMat = starBundle.material;
     this.scene.add(this.starPoints);
 
-    const bokehBundle = this.buildBokehLights(pixelRatio);
+    const bokehBundle = this.buildBokehLights(pixelRatio, isMobile ? MOBILE_BOKEH_COUNT : DESKTOP_BOKEH_COUNT);
     this.bokehPoints = bokehBundle.points;
     this.bokehMat = bokehBundle.material;
     this.scene.add(this.bokehPoints);
@@ -511,7 +531,7 @@ export class NoelExperience {
     this.heroMat = heroBundle.material;
     this.scene.add(this.heroPoints);
 
-    this.giftBox = new LuxuryGiftBox(this.renderer, GIFT_BASE_Y, pixelRatio, isMobile);
+    this.giftBox = new LuxuryGiftBox(this.renderer, GIFT_BASE_Y, pixelRatio, useLite);
     this.scene.add(this.giftBox.group);
 
     this.spiralOrbMat = new THREE.MeshBasicMaterial({
@@ -664,23 +684,26 @@ export class NoelExperience {
     return { points: new THREE.Points(geom, material), material };
   }
 
-  private buildBokehLights(pixelRatio: number): {
+  private buildBokehLights(
+    pixelRatio: number,
+    bokehCount: number,
+  ): {
     points: THREE.Points;
     material: THREE.ShaderMaterial;
   } {
     const rand = seededRand(25122026);
-    const positions = new Float32Array(BOKEH_COUNT * 3);
-    const sizes = new Float32Array(BOKEH_COUNT);
-    const phases = new Float32Array(BOKEH_COUNT);
-    const alphas = new Float32Array(BOKEH_COUNT);
-    const colors = new Float32Array(BOKEH_COUNT * 3);
+    const positions = new Float32Array(bokehCount * 3);
+    const sizes = new Float32Array(bokehCount);
+    const phases = new Float32Array(bokehCount);
+    const alphas = new Float32Array(bokehCount);
+    const colors = new Float32Array(bokehCount * 3);
 
     const amber = new THREE.Color('#ffcf70');
     const cream = new THREE.Color('#ffe9b8');
     const crimson = new THREE.Color('#ff5c64');
     const emerald = new THREE.Color('#39b87a');
 
-    for (let i = 0; i < BOKEH_COUNT; i += 1) {
+    for (let i = 0; i < bokehCount; i += 1) {
       const r = 15 + rand() * 17;
       const angle = rand() * Math.PI * 2;
       positions[i * 3] = Math.cos(angle) * r;
@@ -1232,13 +1255,15 @@ export class NoelExperience {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
-    this.composer.setSize(width, height);
-    this.bloomPass.setSize(
-      Math.max(1, Math.floor(width * 0.5)),
-      Math.max(1, Math.floor(height * 0.5)),
-    );
+    if (this.composer && this.bloomPass) {
+      this.composer.setSize(width, height);
+      this.bloomPass.setSize(
+        Math.max(1, Math.floor(width * BLOOM_SCALE)),
+        Math.max(1, Math.floor(height * BLOOM_SCALE)),
+      );
+    }
 
-    const pr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const pr = Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.0 : 1.25);
     this.renderer.setPixelRatio(pr);
     this.heroMat.uniforms.uPixelRatio.value = pr;
     this.starMat.uniforms.uPixelRatio.value = pr;
@@ -1258,16 +1283,25 @@ export class NoelExperience {
     this.galaxyTime +=
       dt * (aimingNow ? 0.15 : this.interactiveMode === 'galaxy' && this.orbitSlowdown ? 0.2 : 1.0);
 
-    // Continuous smooth warm Christmas color transitions (plus swift glide when user triggers next mood)
+    // Continuous smooth warm Christmas color transitions (throttled ~12Hz to avoid redundant uniform uploads)
+    let shouldApplyPalette = false;
     if (this.autoColorCycle) {
       this.colorCyclePos = (this.colorCyclePos + dt / MOOD_DURATION_SEC) % 4.0;
+      this.paletteAccumSec += dt;
+      if (this.paletteAccumSec >= 0.08) {
+        this.paletteAccumSec = 0;
+        shouldApplyPalette = true;
+      }
     }
     if (this.targetBoostJump > 0.001) {
       const step = Math.min(this.targetBoostJump, dt * 1.65);
       this.colorCyclePos = (this.colorCyclePos + step) % 4.0;
       this.targetBoostJump -= step;
+      shouldApplyPalette = true;
     }
-    this.applySampledPalette(this.colorCyclePos);
+    if (shouldApplyPalette) {
+      this.applySampledPalette(this.colorCyclePos);
+    }
 
     this.heroMat.uniforms.uTime.value = this.elapsedSec;
     this.starMat.uniforms.uTime.value = this.elapsedSec;
@@ -1357,7 +1391,11 @@ export class NoelExperience {
 
     this.photoGalaxy.update(dt, this.galaxyTime, this.camera);
 
-    this.composer.render();
+    if (this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   public dispose(): void {
@@ -1381,8 +1419,8 @@ export class NoelExperience {
     this.giftBox.dispose();
     this.spiralOrb.geometry.dispose();
     this.spiralOrbMat.dispose();
-    this.bloomPass.dispose();
-    this.composer.dispose();
+    this.bloomPass?.dispose();
+    this.composer?.dispose();
     this.renderer.dispose();
   }
 }

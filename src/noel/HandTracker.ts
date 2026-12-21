@@ -746,7 +746,7 @@ export class HandTracker {
     const isCoarseOrSmall =
       typeof window !== 'undefined' &&
       (Boolean(window.matchMedia?.('(pointer: coarse)').matches) || window.innerWidth < 768);
-    this.detectIntervalMs = isCoarseOrSmall ? 95 : 66;
+    this.detectIntervalMs = isCoarseOrSmall ? 220 : 110;
   }
 
   public setPaused(paused: boolean): void {
@@ -853,8 +853,9 @@ export class HandTracker {
       return await navigator.mediaDevices.getUserMedia({
         video: {
           deviceId: { exact: deviceId },
-          width: { ideal: 640 },
-          height: { ideal: 480 },
+          width: { ideal: 240 },
+          height: { ideal: 180 },
+          frameRate: { ideal: 15, max: 15 },
         },
         audio: false,
       });
@@ -906,16 +907,20 @@ export class HandTracker {
       }
     }
 
-    // Step 2: Acquire default webcam stream (native 640x480 first, then plain { video: true } after 350ms)
+    // Step 2: Acquire lightweight 240x180@15fps webcam stream for low-CPU MediaPipe inference
     let acquired: MediaStream | null = null;
     try {
       acquired = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 }, height: { ideal: 480 } },
+        video: {
+          width: { ideal: 240 },
+          height: { ideal: 180 },
+          frameRate: { ideal: 15, max: 15 },
+        },
         audio: false,
       });
     } catch (err) {
       lastErr = err;
-      console.warn('[HandTracker] 640x480 constraint failed, waiting 350ms for FrameServer:', err);
+      console.warn('[HandTracker] 240x180 constraint failed, waiting 350ms for FrameServer:', err);
       await delay(350);
       if (this.disposed) {
         return { ok: false, reason: 'camera_busy', detail: 'Disposed' };

@@ -165,6 +165,10 @@ export class VoxelTreeScene {
   private isDragging = false;
   private qrRevealFactor = 0;
   private decorVisibility = 1;
+  private lastVoxelQrFactor = -1;
+  private lastFallenDv = -1;
+  private voxelDirty = true;
+  private fallenDirty = true;
   private idleTime = 0;
   private lastBgCss = '';
   private currentBgTop = new THREE.Color();
@@ -222,15 +226,17 @@ export class VoxelTreeScene {
     const groundSize = initialQr.size + initialQr.quietZone * 2;
     this.frustumHalf = groundSize * 0.72;
 
+    const isMobile =
+      window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
       alpha: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.35 : 1.5));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.03;
 
@@ -259,7 +265,7 @@ export class VoxelTreeScene {
     this.dirLight = new THREE.DirectionalLight(0xfff8f2, 1.65);
     this.dirLight.position.set(-42, 76, 48);
     this.dirLight.castShadow = true;
-    this.dirLight.shadow.mapSize.set(2048, 2048);
+    this.dirLight.shadow.mapSize.set(1024, 1024);
     this.dirLight.shadow.bias = -0.0005;
     this.dirLight.shadow.normalBias = 0.03;
     const shadowHalf = groundSize * 0.85;
@@ -353,12 +359,12 @@ export class VoxelTreeScene {
     this.shadowPlateMesh.position.y = -1.6;
     this.decorGroup.add(this.shadowPlateMesh);
 
-    // Painterly organic botanical hero tree
-    this.botanicalTree = new BotanicalTree(initialSeason);
+    // Painterly organic botanical hero tree (lighter & crisper on mobile)
+    this.botanicalTree = new BotanicalTree(initialSeason, isMobile);
     this.decorGroup.add(this.botanicalTree.group);
 
-    // Rich multi-species flora covering BOTH inner courtyard pockets AND full outer perimeter
-    this.floraSystem = new FloraSystem(initialQr, initialSeason);
+    // Balanced multi-species flora covering inner pockets & border rim
+    this.floraSystem = new FloraSystem(initialQr, initialSeason, isMobile);
     this.decorGroup.add(this.floraSystem.group);
 
     // Delicate fallen petals / blossoms / leaves / frost crystals on courtyard floor
@@ -495,7 +501,7 @@ export class VoxelTreeScene {
     const rand = seededRand(772299);
     const list: FallenDetail[] = [];
     const maxR = (qrSize - 1) * 0.42;
-    for (let i = 0; i < 160; i += 1) {
+    for (let i = 0; i < 64; i += 1) {
       const a = rand() * Math.PI * 2;
       const d = Math.pow(rand(), 0.7) * maxR;
       const roll = rand();
@@ -540,6 +546,8 @@ export class VoxelTreeScene {
         Object.assign(this.startPoses[i], poses[i]);
         Object.assign(this.currentPoses[i], poses[i]);
       }
+      this.voxelDirty = true;
+      this.fallenDirty = true;
       this.emitStateIfChanged();
       return;
     }
@@ -553,6 +561,8 @@ export class VoxelTreeScene {
     this.toSeason = target;
     this.morphElapsed = 0;
     this.morphProgress = 0;
+    this.voxelDirty = true;
+    this.fallenDirty = true;
     this.emitStateIfChanged();
   }
 
@@ -573,6 +583,7 @@ export class VoxelTreeScene {
     this.currentPoses = activePoses.map((p) => ({ ...p }));
     this.morphProgress = 1;
     this.morphElapsed = MORPH_DURATION_SEC;
+    this.voxelDirty = true;
     this.voxelMesh.instanceMatrix.needsUpdate = true;
     if (this.voxelMesh.instanceColor) {
       this.voxelMesh.instanceColor.needsUpdate = true;
@@ -847,50 +858,56 @@ export class VoxelTreeScene {
     this.groundMat.emissive.copy(this.currentQrBg);
     this.groundMat.emissiveIntensity = this.qrRevealFactor * 2.8;
 
-    // 5. Update courtyard mosaic / QR tiles
+    // 5. Update courtyard mosaic / QR tiles (only when morphing, QR blending, or dirty)
     this.voxelMat.roughness = THREE.MathUtils.lerp(0.9, 1.0, this.qrRevealFactor);
     const modules = this.qrData.modules;
     const targetPoses = this.posesBySeason[this.toSeason];
     const qrFactor = this.qrRevealFactor;
+    const needVoxelUpdate =
+      this.voxelDirty || this.morphProgress < 1 || Math.abs(qrFactor - this.lastVoxelQrFactor) > 0.001;
 
-    for (let i = 0; i < modules.length; i += 1) {
-      const mod = modules[i];
-      const sp = this.startPoses[i];
-      const tp = targetPoses[i];
-      const cp = this.currentPoses[i];
+    if (needVoxelUpdate) {
+      this.voxelDirty = false;
+      this.lastVoxelQrFactor = qrFactor;
+      for (let i = 0; i < modules.length; i += 1) {
+        const mod = modules[i];
+        const sp = this.startPoses[i];
+        const tp = targetPoses[i];
+        const cp = this.currentPoses[i];
 
-      const localRaw = THREE.MathUtils.clamp(
-        this.morphProgress * 1.22 - (mod.radiusNorm / 1.415) * 0.22,
-        0,
-        1,
-      );
-      const localT = easeInOutCubic(localRaw);
+        const localRaw = THREE.MathUtils.clamp(
+          this.morphProgress * 1.22 - (mod.radiusNorm / 1.415) * 0.22,
+          0,
+          1,
+        );
+        const localT = easeInOutCubic(localRaw);
 
-      cp.y = sp.y + (tp.y - sp.y) * localT;
-      cp.scaleY = sp.scaleY + (tp.scaleY - sp.scaleY) * localT;
-      cp.scaleXZ = sp.scaleXZ + (tp.scaleXZ - sp.scaleXZ) * localT;
-      cp.r = sp.r + (tp.r - sp.r) * localT;
-      cp.g = sp.g + (tp.g - sp.g) * localT;
-      cp.b = sp.b + (tp.b - sp.b) * localT;
-      cp.qrR = sp.qrR + (tp.qrR - sp.qrR) * localT;
-      cp.qrG = sp.qrG + (tp.qrG - sp.qrG) * localT;
-      cp.qrB = sp.qrB + (tp.qrB - sp.qrB) * localT;
+        cp.y = sp.y + (tp.y - sp.y) * localT;
+        cp.scaleY = sp.scaleY + (tp.scaleY - sp.scaleY) * localT;
+        cp.scaleXZ = sp.scaleXZ + (tp.scaleXZ - sp.scaleXZ) * localT;
+        cp.r = sp.r + (tp.r - sp.r) * localT;
+        cp.g = sp.g + (tp.g - sp.g) * localT;
+        cp.b = sp.b + (tp.b - sp.b) * localT;
+        cp.qrR = sp.qrR + (tp.qrR - sp.qrR) * localT;
+        cp.qrG = sp.qrG + (tp.qrG - sp.qrG) * localT;
+        cp.qrB = sp.qrB + (tp.qrB - sp.qrB) * localT;
 
-      const finalScaleXZ = THREE.MathUtils.lerp(cp.scaleXZ, 1.006, qrFactor);
-      this._dummy.position.set(mod.x, cp.y, mod.z);
-      this._dummy.rotation.set(0, 0, 0);
-      this._dummy.scale.set(finalScaleXZ, cp.scaleY, finalScaleXZ);
-      this._dummy.updateMatrix();
-      this.voxelMesh.setMatrixAt(i, this._dummy.matrix);
+        const finalScaleXZ = THREE.MathUtils.lerp(cp.scaleXZ, 1.006, qrFactor);
+        this._dummy.position.set(mod.x, cp.y, mod.z);
+        this._dummy.rotation.set(0, 0, 0);
+        this._dummy.scale.set(finalScaleXZ, cp.scaleY, finalScaleXZ);
+        this._dummy.updateMatrix();
+        this.voxelMesh.setMatrixAt(i, this._dummy.matrix);
 
-      this._color.setRGB(cp.r, cp.g, cp.b);
-      this._color2.setRGB(cp.qrR, cp.qrG, cp.qrB);
-      this._color.lerp(this._color2, qrFactor);
-      this.voxelMesh.setColorAt(i, this._color);
-    }
-    this.voxelMesh.instanceMatrix.needsUpdate = true;
-    if (this.voxelMesh.instanceColor) {
-      this.voxelMesh.instanceColor.needsUpdate = true;
+        this._color.setRGB(cp.r, cp.g, cp.b);
+        this._color2.setRGB(cp.qrR, cp.qrG, cp.qrB);
+        this._color.lerp(this._color2, qrFactor);
+        this.voxelMesh.setColorAt(i, this._color);
+      }
+      this.voxelMesh.instanceMatrix.needsUpdate = true;
+      if (this.voxelMesh.instanceColor) {
+        this.voxelMesh.instanceColor.needsUpdate = true;
+      }
     }
 
     // 6. Update decorGroup (fades cleanly to 0 for polarAngle < 18 deg)
@@ -918,23 +935,29 @@ export class VoxelTreeScene {
       // Multi-species flora (flowering shrubs, ferns, 3D flowers, mushrooms, pebbles, swaying grass)
       this.floraSystem.update(dt, this.idleTime, dv);
 
-      // Delicate fallen petals / leaves / frost sparkles on the mosaic courtyard
+      // Delicate fallen petals / leaves / frost sparkles (only when morphing or fading)
       this.fallenMat.opacity = 0.92 * dv;
-      const fromFall = FALLEN_DETAIL_COLORS[this.fromSeason];
-      const toFall = FALLEN_DETAIL_COLORS[this.toSeason];
-      for (let i = 0; i < this.fallenData.length; i += 1) {
-        const fd = this.fallenData[i];
-        this._dummy.position.set(fd.x, 0.12, fd.z);
-        this._dummy.rotation.set(0, fd.yaw, 0);
-        this._dummy.scale.set(fd.scaleX * dv, dv, fd.scaleZ * dv);
-        this._dummy.updateMatrix();
-        this.fallenMesh.setMatrixAt(i, this._dummy.matrix);
-        lerpColorHex(this._color, fromFall[fd.colorIdx], toFall[fd.colorIdx], envBlend, this._color2);
-        this.fallenMesh.setColorAt(i, this._color);
-      }
-      this.fallenMesh.instanceMatrix.needsUpdate = true;
-      if (this.fallenMesh.instanceColor) {
-        this.fallenMesh.instanceColor.needsUpdate = true;
+      const needFallenUpdate =
+        this.fallenDirty || this.morphProgress < 1 || Math.abs(dv - this.lastFallenDv) > 0.001;
+      if (needFallenUpdate) {
+        this.fallenDirty = false;
+        this.lastFallenDv = dv;
+        const fromFall = FALLEN_DETAIL_COLORS[this.fromSeason];
+        const toFall = FALLEN_DETAIL_COLORS[this.toSeason];
+        for (let i = 0; i < this.fallenData.length; i += 1) {
+          const fd = this.fallenData[i];
+          this._dummy.position.set(fd.x, 0.12, fd.z);
+          this._dummy.rotation.set(0, fd.yaw, 0);
+          this._dummy.scale.set(fd.scaleX * dv, dv, fd.scaleZ * dv);
+          this._dummy.updateMatrix();
+          this.fallenMesh.setMatrixAt(i, this._dummy.matrix);
+          lerpColorHex(this._color, fromFall[fd.colorIdx], toFall[fd.colorIdx], envBlend, this._color2);
+          this.fallenMesh.setColorAt(i, this._color);
+        }
+        this.fallenMesh.instanceMatrix.needsUpdate = true;
+        if (this.fallenMesh.instanceColor) {
+          this.fallenMesh.instanceColor.needsUpdate = true;
+        }
       }
 
       // Animated seasonal voxel animals strolling across the open courtyard

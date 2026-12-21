@@ -236,11 +236,25 @@
   background: #14101a;
 }
 
-.admin-photo-thumb img {
+.admin-photo-thumb img,
+.admin-photo-thumb video {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+.admin-media-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(240, 185, 75, 0.92);
+  color: #1c1104;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
 }
 
 .admin-photo-index {
