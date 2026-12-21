@@ -113,6 +113,68 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
   let pointerDownMs = 0;
   let lastTapMs = 0;
   let singleTapTimer: number | null = null;
+  let autoAudioAttached = false;
+
+  const onFirstAudioPointerDown = (e: PointerEvent): void => {
+    if (disposed || audio.isPlaying()) {
+      detachAutoAudio();
+      return;
+    }
+    const target = e.target;
+    if (target instanceof Node && openGiftBtn.contains(target)) {
+      detachAutoAudio();
+      return;
+    }
+    detachAutoAudio();
+    void audio.unlockAndPlay();
+  };
+
+  const onFirstAudioKeyDown = (e: KeyboardEvent): void => {
+    if (disposed || audio.isPlaying()) {
+      detachAutoAudio();
+      return;
+    }
+    if (e.key === 'm' || e.key === 'M') {
+      detachAutoAudio();
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+    ) {
+      return;
+    }
+    detachAutoAudio();
+    void audio.unlockAndPlay();
+  };
+
+  const onKeyDown = (e: KeyboardEvent): void => {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+    ) {
+      return;
+    }
+    if (e.key === 'm' || e.key === 'M') {
+      detachAutoAudio();
+      audio.toggleMute();
+    }
+  };
+
+  function detachAutoAudio(): void {
+    if (!autoAudioAttached) return;
+    autoAudioAttached = false;
+    window.removeEventListener('pointerdown', onFirstAudioPointerDown, true);
+    window.removeEventListener('keydown', onFirstAudioKeyDown, true);
+  }
+
+  autoAudioAttached = true;
+  window.addEventListener('pointerdown', onFirstAudioPointerDown, true);
+  window.addEventListener('keydown', onFirstAudioKeyDown, true);
+  window.addEventListener('keydown', onKeyDown);
+  void audio.tryAutoPlay();
 
   const syncLockedPanels = (): void => {
     const show = introStarted && experience.getInteractiveMode() === 'tree';
@@ -249,12 +311,17 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
     phase2Active = false;
     lastCodeKey = '';
     entryEl.hidden = true;
+    detachAutoAudio();
     experience.setInteractiveMode('tree');
     syncLockedPanels();
     const snap = timeline.start();
     renderCodeLines(snap.visibleLines);
     experience.applyTimeline(snap);
-    void audio.unlockAndPlay();
+    void audio.unlockAndPlay().then(() => {
+      if (!disposed) {
+        audio.playGiftOpenChime();
+      }
+    });
     void handTracker.start().catch(() => {
       // Silently stay on touch/mouse fallback when camera is unavailable
     });
@@ -314,6 +381,8 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
       openGiftBtn.removeEventListener('click', beginIntro);
       canvas.removeEventListener('pointerdown', onCanvasPointerDown);
       canvas.removeEventListener('pointerup', onCanvasPointerUp);
+      detachAutoAudio();
+      window.removeEventListener('keydown', onKeyDown);
       handTracker.dispose();
       audio.dispose();
       experience.dispose();
