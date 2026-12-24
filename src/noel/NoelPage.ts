@@ -58,7 +58,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
           </div>
           <h1 class="noel-entry-title">Merry Christmas</h1>
           <p class="noel-entry-wish">Warmest Wishes</p>
-          <p class="noel-entry-sub">My Love</p>
+          <p id="noel-entry-to" class="noel-entry-sub">${escapeHtml(activeTo)}</p>
           <button id="noel-open-gift-btn" class="noel-entry-btn" type="button">
             <svg class="noel-btn-spark" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
               <path d="M8 0.5L9.4 6.6L15.5 8L9.4 9.4L8 15.5L6.6 9.4L0.5 8L6.6 6.6L8 0.5Z" fill="currentColor" />
@@ -87,7 +87,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
         <h2 class="noel-greeting-title">Merry Christmas</h2>
         <div class="noel-greeting-divider" aria-hidden="true"></div>
         <p class="noel-greeting-wish">Warmest Wishes</p>
-        <p class="noel-greeting-to">My Love</p>
+        <p id="noel-greeting-to" class="noel-greeting-to">${escapeHtml(activeTo)}</p>
       </aside>
     </div>
   `;
@@ -98,6 +98,8 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
   const codePanel = requireChild<HTMLElement>(container, '#noel-code-panel');
   const codeBody = requireChild<HTMLDivElement>(container, '#noel-code-body');
   const greetingPanel = requireChild<HTMLElement>(container, '#noel-greeting-panel');
+  const entryToEl = requireChild<HTMLParagraphElement>(container, '#noel-entry-to');
+  const greetingToEl = requireChild<HTMLParagraphElement>(container, '#noel-greeting-to');
 
   const experience = new NoelExperience(canvas, params.theme);
   experience.setOnAutoFocus(() => syncLockedPanels());
@@ -405,6 +407,8 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
 
     if (gallery.profile && !params.hasExplicitTo && gallery.profile.default_to && !introStarted) {
       activeTo = gallery.profile.default_to;
+      entryToEl.textContent = activeTo;
+      greetingToEl.textContent = activeTo;
       timeline = makeTimeline();
     }
 
