@@ -223,6 +223,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
     });
 
   let timeline = makeTimeline();
+  let wishSelectLockUntilMs = 0;
 
   // Headless background hand tracking (zero camera UI, zero 2D preview rendering overhead)
   const handTracker = new HandTracker(null, (upd) => {
@@ -244,6 +245,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
     }
 
     if (upd.binocularsTriggered) {
+      wishSelectLockUntilMs = performance.now() + 2000;
       const unlocked = experience.toggleWishUnlock();
       syncLockedPanels();
       if (unlocked) {
@@ -260,6 +262,13 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
     }
 
     if (upd.selectTriggered) {
+      if (
+        performance.now() < wishSelectLockUntilMs ||
+        upd.gesture === 'BINOCULARS' ||
+        upd.rawGesture === 'BINOCULARS'
+      ) {
+        return;
+      }
       experience.focusNextPhoto();
       syncLockedPanels();
       return;

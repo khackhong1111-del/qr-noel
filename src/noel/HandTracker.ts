@@ -569,9 +569,12 @@ export class GestureDebouncer {
       this.lastBinocularsTriggerMs = nowMs;
     }
 
-    // Independent crisp debouncer for PINCH selection (works while the other hand orbits!)
+    // Independent crisp debouncer for PINCH selection (never fires during BINOCULARS)
     let selectTriggered = false;
-    if (frame.selectRaw) {
+    if (frame.gesture === 'BINOCULARS') {
+      this.selectCandidateSinceMs = -1;
+      this.selectStable = false;
+    } else if (frame.selectRaw) {
       if (this.selectCandidateSinceMs < 0) {
         this.selectCandidateSinceMs = nowMs;
       }
