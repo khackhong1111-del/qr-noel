@@ -387,6 +387,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
         audio.playGiftOpenChime();
       }
     });
+    audio.unlockFromUserGestureSync();
     handTracker.setPaused(true);
     void handTracker.start().catch(() => {
       // Silently stay on touch/mouse fallback when camera is unavailable

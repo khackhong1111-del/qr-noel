@@ -311,12 +311,41 @@ export class AudioController {
       try {
         await this.ctx.resume();
       } catch {
-        return;
+        // iOS Safari may throw transiently; keep going so silent warmup / next gesture retries
       }
     }
     if (this.disposed) return;
+    this.playIosUnlockPulse();
     this.masterGain.gain.cancelScheduledValues(this.ctx.currentTime);
     this.masterGain.gain.setTargetAtTime(0.48, this.ctx.currentTime, 0.1);
+    this.startLoop();
+  }
+
+  private playIosUnlockPulse(): void {
+    if (!this.ctx) return;
+    try {
+      const buffer = this.ctx.createBuffer(1, 1, 22050);
+      const src = this.ctx.createBufferSource();
+      src.buffer = buffer;
+      src.connect(this.ctx.destination);
+      src.start(0);
+    } catch {
+      // Ignore if context is already closed or unavailable
+    }
+  }
+
+  public unlockFromUserGestureSync(): void {
+    if (this.disposed || typeof window === 'undefined') return;
+    this.ensureAudioContext();
+    if (!this.ctx || !this.masterGain) return;
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+    this.playIosUnlockPulse();
+    this.started = true;
+    this.muted = false;
+    this.masterGain.gain.cancelScheduledValues(this.ctx.currentTime);
+    this.masterGain.gain.setTargetAtTime(0.48, this.ctx.currentTime, 0.08);
     this.startLoop();
   }
 
@@ -403,6 +432,15 @@ export class AudioController {
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
+
+    const nav = navigator as Navigator & { audioSession?: { type: string } };
+    if (nav.audioSession) {
+      try {
+        nav.audioSession.type = 'playback';
+      } catch {
+        // Older/unsupported browsers ignore audioSession
+      }
+    }
 
     const ctx = new AudioCtx();
     const master = ctx.createGain();

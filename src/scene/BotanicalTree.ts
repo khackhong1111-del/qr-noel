@@ -422,7 +422,7 @@ function buildSeasonSprigPoses(seasonId: SeasonId): SprigPose[] {
   const pal = parseHexList(cfg.foliagePalette);
   const accents = cfg.foliageAccents ? parseHexList(cfg.foliageAccents) : null;
   const skeletons = GROVE_SKELETONS[seasonId];
-  const poses: SprigPose[] = [];
+  const treeBuckets: SprigPose[][] = skeletons.map(() => []);
 
   let remaining = SPRIG_COUNT;
   for (let ti = 0; ti < skeletons.length; ti += 1) {
@@ -437,6 +437,7 @@ function buildSeasonSprigPoses(seasonId: SeasonId): SprigPose[] {
 
     const rand = seededRand(def.seed * 31 + 7);
     const anchors = sk.anchors;
+    const bucket = treeBuckets[ti];
 
     for (let i = 0; i < count; i += 1) {
       let x = def.x;
@@ -534,7 +535,7 @@ function buildSeasonSprigPoses(seasonId: SeasonId): SprigPose[] {
         }
       }
 
-      poses.push({
+      bucket.push({
         x,
         y,
         z,
@@ -547,6 +548,22 @@ function buildSeasonSprigPoses(seasonId: SeasonId): SprigPose[] {
         b: rgb[2],
       });
     }
+  }
+
+  // Round-robin interleave across trees so EVERY tree in the grove receives foliage immediately
+  const poses: SprigPose[] = [];
+  const cursors = treeBuckets.map(() => 0);
+  while (poses.length < SPRIG_COUNT) {
+    let pushedAny = false;
+    for (let ti = 0; ti < treeBuckets.length; ti += 1) {
+      const idx = cursors[ti];
+      if (idx < treeBuckets[ti].length) {
+        poses.push(treeBuckets[ti][idx]);
+        cursors[ti] = idx + 1;
+        pushedAny = true;
+      }
+    }
+    if (!pushedAny) break;
   }
 
   return poses;
