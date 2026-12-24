@@ -147,7 +147,7 @@ export function mountHomePage(container: HTMLElement, routeParams: NoelRoutePara
 
   let activeSeason: SeasonId = 'spring';
   let cycleElapsedMs = 0;
-  let uiHidden = false;
+  let uiHidden = true;
   let currentRecipient = cleanInitial;
   let debounceTimer: number | null = null;
   let disposed = false;
@@ -371,6 +371,7 @@ export function mountHomePage(container: HTMLElement, routeParams: NoelRoutePara
   window.addEventListener('keydown', onKeyDown);
 
   syncUiState();
+  setUiHidden(true);
   updateProgressBars();
 
   let rafId = 0;
