@@ -260,11 +260,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
     }
 
     if (upd.selectTriggered) {
-      if (experience.getInteractiveMode() !== 'focus') {
-        experience.selectAimedPhoto();
-      } else {
-        experience.focusNextPhoto();
-      }
+      experience.focusNextPhoto();
       syncLockedPanels();
       return;
     }
@@ -274,10 +270,7 @@ export function mountNoelPage(container: HTMLElement, params: NoelRouteParams): 
         experience.setInteractiveMode('tree');
         syncLockedPanels();
       }
-    } else if (
-      upd.gesture === 'OPEN_PALM' &&
-      (!upd.pointerActive || experience.getInteractiveMode() === 'tree')
-    ) {
+    } else if (upd.gesture === 'OPEN_PALM') {
       if (experience.getInteractiveMode() !== 'galaxy') {
         experience.setInteractiveMode('galaxy');
         syncLockedPanels();

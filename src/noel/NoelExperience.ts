@@ -424,13 +424,7 @@ export class NoelExperience {
   private handTargetPolar = 1.44;
   private orbitSlowdown = false;
   private dualPointActive = false;
-  private pointAimNdcX = 0;
-  private pointAimNdcY = 0;
   private pointGraceSec = 0;
-  private dwellCardIndex = -1;
-  private dwellElapsedSec = 0;
-  private readonly dwellSelectSec = 0.45;
-  private onAutoFocusCb: (() => void) | null = null;
   private galaxyTime = 0;
   private elapsedSec = 0;
 
@@ -1202,16 +1196,12 @@ export class NoelExperience {
     this.orbitSlowdown = active;
   }
 
-  public setOnAutoFocus(cb: (() => void) | null): void {
-    this.onAutoFocusCb = cb;
-  }
+  public setOnAutoFocus(_cb: (() => void) | null): void {}
 
-  public setDualPointAim(aimX: number, aimY: number, active: boolean): void {
+  public setDualPointAim(_aimX: number, _aimY: number, active: boolean): void {
     if (active) {
       this.dualPointActive = true;
       this.pointGraceSec = 0.18;
-      this.pointAimNdcX = aimX * 2 - 1;
-      this.pointAimNdcY = -(aimY * 2 - 1);
     } else {
       this.dualPointActive = false;
     }
@@ -1220,8 +1210,6 @@ export class NoelExperience {
   public clearDualPointAim(): void {
     this.dualPointActive = false;
     this.pointGraceSec = 0;
-    this.dwellCardIndex = -1;
-    this.dwellElapsedSec = 0;
     this.photoGalaxy.setDwellProgress(0);
   }
 
@@ -1351,43 +1339,10 @@ export class NoelExperience {
     this.camera.lookAt(0, lookY, 0);
 
     if (this.interactiveMode === 'galaxy') {
-      const spotlightIdx = this.photoGalaxy.updateSpotlight(
-        this.camera,
-        aimingNow,
-        this.pointAimNdcX,
-        this.pointAimNdcY,
-      );
-      if (aimingNow && spotlightIdx >= 0) {
-        if (spotlightIdx === this.dwellCardIndex) {
-          this.dwellElapsedSec += dt;
-        } else {
-          this.dwellCardIndex = spotlightIdx;
-          this.dwellElapsedSec = 0;
-        }
-        this.photoGalaxy.setDwellProgress(Math.min(1, this.dwellElapsedSec / this.dwellSelectSec));
-        if (this.dwellElapsedSec >= this.dwellSelectSec) {
-          this.dualPointActive = false;
-          this.pointGraceSec = 0;
-          this.dwellCardIndex = -1;
-          this.dwellElapsedSec = 0;
-          this.photoGalaxy.setDwellProgress(0);
-          this.interactiveMode = 'focus';
-          this.targetGalaxyMix = 1;
-          this.targetFocusDim = 1;
-          this.photoGalaxy.focusByIndex(spotlightIdx);
-          this.onAutoFocusCb?.();
-        }
-      } else {
-        this.dwellCardIndex = -1;
-        this.dwellElapsedSec = 0;
-        this.photoGalaxy.setDwellProgress(0);
-      }
-    } else {
-      this.dwellCardIndex = -1;
-      this.dwellElapsedSec = 0;
-      this.pointGraceSec = 0;
-      this.photoGalaxy.setDwellProgress(0);
+      this.photoGalaxy.updateCenterSpotlight(this.camera);
     }
+    this.pointGraceSec = 0;
+    this.photoGalaxy.setDwellProgress(0);
 
     this.photoGalaxy.update(dt, this.galaxyTime, this.camera);
 
