@@ -160,9 +160,9 @@ function buildFloraLayout(qr: QrMatrixData, isMobile = false): BuiltFloraData {
     return r < 0.36 ? 0 : r < 0.72 ? 1 : 2;
   };
 
-  // 1. Clean airy perimeter grass (dramatically trimmed to avoid jagged clutter on mobile)
-  const step = isMobile ? 3.2 : 2.35;
-  const bladesPerCell = isMobile ? 1 : 2;
+  // 1. Balanced perimeter grass (neither sparse nor cluttered)
+  const step = isMobile ? 2.4 : 1.85;
+  const bladesPerCell = isMobile ? 2 : 3;
   for (let gx = -groundHalf + 0.9; gx <= groundHalf - 0.9; gx += step) {
     for (let gz = -groundHalf + 0.9; gz <= groundHalf - 0.9; gz += step) {
       if (!isBorderOrFinder(gx, gz, qrHalf)) continue;
@@ -187,8 +187,8 @@ function buildFloraLayout(qr: QrMatrixData, isMobile = false): BuiltFloraData {
     }
   }
 
-  // 2. Sparse inner courtyard grass tufts near tree roots
-  const innerGrassCount = isMobile ? 32 : 72;
+  // 2. Moderate inner courtyard grass tufts near tree roots
+  const innerGrassCount = isMobile ? 64 : 120;
   for (let i = 0; i < innerGrassCount; i += 1) {
     const p = INNER_POCKETS[i % INNER_POCKETS.length];
     const a = rand() * Math.PI * 2;
