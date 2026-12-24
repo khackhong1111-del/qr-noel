@@ -618,10 +618,16 @@ function drawWishCardCanvas(title: string, wish: string, cardNumber: number): HT
   ctx.font = '500 20px "JetBrains Mono", monospace';
   ctx.fillText(String(cardNumber).padStart(2, '0'), drawSize / 2, 166);
 
-  // Photo title
-  const safeTitle = (title || 'Lời Chúc Giáng Sinh').trim().slice(0, 36);
+  // Photo title (auto-scaled to fit cleanly inside the gold frame without clipping)
+  const safeTitle = (title || 'Lời Chúc Giáng Sinh').trim().slice(0, 60);
   ctx.fillStyle = '#f6dca0';
-  ctx.font = '600 32px "Cormorant Garamond", "Be Vietnam Pro", Georgia, serif';
+  let titleFontSize = 32;
+  ctx.font = `600 ${titleFontSize}px "Cormorant Garamond", "Be Vietnam Pro", Georgia, serif`;
+  const maxTitleWidth = drawSize - 140;
+  while (titleFontSize > 18 && ctx.measureText(safeTitle).width > maxTitleWidth) {
+    titleFontSize -= 2;
+    ctx.font = `600 ${titleFontSize}px "Cormorant Garamond", "Be Vietnam Pro", Georgia, serif`;
+  }
   ctx.fillText(safeTitle, drawSize / 2, 224);
 
   // Thin hairline separator

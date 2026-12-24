@@ -237,7 +237,7 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
             </div>
             <div class="admin-photo-actions">
               <button class="admin-btn admin-btn-sm" type="button" data-edit-id="${escapeHtml(p.id)}" ${busy ? 'disabled' : ''}>
-                ✏️ Lời chúc
+                ✏️ Tiêu đề &amp; lời chúc
               </button>
               ${
                 allowReplace
@@ -750,7 +750,7 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
         const capVal = form.querySelector<HTMLInputElement>('input[name="caption"]')?.value ?? '';
         const wishVal = form.querySelector<HTMLTextAreaElement>('textarea[name="wish"]')?.value ?? '';
         busy = true;
-        setStatus('Đang lưu lời chúc...');
+        setStatus('Đang lưu tiêu đề & lời chúc...');
         void updateCloudPhotoWish(photoId, capVal, wishVal)
           .then((updated) => {
             if (disposed) return;
@@ -758,13 +758,13 @@ export function mountAdminPage(container: HTMLElement): MountedPage {
             moderatingPhotos = moderatingPhotos.map((p) => (p.id === updated.id ? updated : p));
             editingPhotoId = null;
             busy = false;
-            setStatus('Đã lưu lời chúc riêng cho ảnh!');
+            setStatus('Đã lưu tiêu đề & lời chúc cho ảnh!');
             render();
           })
           .catch((err) => {
             if (disposed) return;
             busy = false;
-            setStatus(err instanceof Error ? err.message : 'Lưu lời chúc thất bại.', true);
+            setStatus(err instanceof Error ? err.message : 'Lưu tiêu đề & lời chúc thất bại.', true);
             render();
           });
       });
