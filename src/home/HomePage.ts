@@ -1,8 +1,14 @@
 import { SeasonalMusicController, type MusicStatus } from '../audio/SeasonalMusicController.ts';
-import { fetchPublicGallery } from '../cloud/supabaseClient.ts';
+import {
+  fetchActivePublicSlugs,
+  fetchPublicGallery,
+  getCurrentUserSession,
+  type UserProfile,
+} from '../cloud/supabaseClient.ts';
 import { fetchPhotoManifest } from '../noel/PhotoGalaxy.ts';
 import { generateQrMatrix } from '../qr/qrGenerator.ts';
 import {
+  buildHomeAbsoluteUrl,
   buildNoelAbsoluteUrl,
   DEFAULT_NOEL_TO,
   navigateTo,
@@ -30,7 +36,7 @@ export interface MountedPage {
 }
 
 export function mountHomePage(container: HTMLElement, routeParams: NoelRouteParams): MountedPage {
-  const activeSlug = routeParams.u;
+  let activeSlug = routeParams.u;
   const cleanInitial =
     routeParams.hasExplicitTo && routeParams.to !== DEFAULT_NOEL_TO
       ? routeParams.to.slice(0, 28)
@@ -72,6 +78,12 @@ export function mountHomePage(container: HTMLElement, routeParams: NoelRoutePara
 
       <footer class="ui-chrome bottom-dock" aria-label="Thao tác xem QR và xuất ảnh">
         <div class="glass-dock control-bar">
+          <select
+            id="account-select"
+            class="account-select"
+            aria-label="Chọn tài khoản cho mã QR"
+            hidden
+          ></select>
           <input
             id="recipient-input"
             class="recipient-input"
@@ -124,6 +136,7 @@ export function mountHomePage(container: HTMLElement, routeParams: NoelRoutePara
   const appEl = requireChild<HTMLDivElement>(container, '#app');
   const canvas = requireChild<HTMLCanvasElement>(container, '#scene-canvas');
   const statusCaption = requireChild<HTMLDivElement>(container, '#status-caption');
+  const accountSelect = requireChild<HTMLSelectElement>(container, '#account-select');
   const recipientInput = requireChild<HTMLInputElement>(container, '#recipient-input');
   const openNoelBtn = requireChild<HTMLButtonElement>(container, '#open-noel-btn');
   const openAdminBtn = requireChild<HTMLButtonElement>(container, '#open-admin-btn');
@@ -149,6 +162,7 @@ export function mountHomePage(container: HTMLElement, routeParams: NoelRoutePara
   let cycleElapsedMs = 0;
   let uiHidden = true;
   let currentRecipient = cleanInitial;
+  let publicProfiles: UserProfile[] = [];
   let debounceTimer: number | null = null;
   let disposed = false;
 
@@ -289,15 +303,75 @@ export function mountHomePage(container: HTMLElement, routeParams: NoelRoutePara
     }
   }
 
-  // If viewing a specific user's QR tree, reflect their default recipient in placeholder
-  if (activeSlug && !currentRecipient) {
-    void fetchPublicGallery(activeSlug).then((gallery) => {
-      if (disposed || !gallery.profile) return;
-      if (gallery.profile.default_to) {
-        recipientInput.placeholder = `Tên người nhận (vd: ${gallery.profile.default_to})`;
-      }
-    });
+  function syncRecipientPlaceholder(): void {
+    const matched = activeSlug
+      ? publicProfiles.find((p) => p.slug === activeSlug)
+      : publicProfiles.find((p) => p.role === 'owner');
+    const hint = matched?.default_to?.trim();
+    recipientInput.placeholder = hint
+      ? `Tên người nhận (vd: ${hint})`
+      : 'Tên người nhận (vd: My Love)';
   }
+
+  function applyActiveSlug(nextSlug: string, syncUrl = true): void {
+    activeSlug = nextSlug;
+    document.title = activeSlug
+      ? `Cây Voxel QR 4 Mùa — @${activeSlug}`
+      : 'Cây Voxel QR 4 Mùa — 3D Orthographic Illusion';
+    scene.updateQr(generateQrMatrix(buildCurrentQrUrl()));
+    syncRecipientPlaceholder();
+    syncUiState();
+    if (syncUrl) {
+      try {
+        window.history.replaceState(null, '', buildHomeAbsoluteUrl(activeSlug || undefined));
+      } catch {
+        // Ignore History API errors on restricted origins
+      }
+    }
+  }
+
+  // Load active public accounts for dynamic multi-account QR selection
+  void (async () => {
+    const [profiles, session] = await Promise.all([
+      fetchActivePublicSlugs(),
+      activeSlug ? Promise.resolve(null) : getCurrentUserSession(),
+    ]);
+    if (disposed) return;
+
+    publicProfiles = profiles;
+    if (profiles.length > 0) {
+      accountSelect.innerHTML = profiles
+        .map((p) => {
+          const suffix = p.display_name ? ` — ${p.display_name}` : '';
+          const roleTag = p.role === 'owner' ? ' (Chủ)' : '';
+          return `<option value="${escapeAttr(p.slug)}">@${escapeAttr(p.slug)}${escapeAttr(suffix)}${roleTag}</option>`;
+        })
+        .join('');
+      accountSelect.hidden = false;
+
+      if (!activeSlug && session?.signedIn && session.profile?.slug) {
+        const hasMatch = profiles.some((p) => p.slug === session.profile!.slug);
+        if (hasMatch) {
+          accountSelect.value = session.profile.slug;
+        }
+        applyActiveSlug(session.profile.slug, true);
+      } else if (activeSlug && profiles.some((p) => p.slug === activeSlug)) {
+        accountSelect.value = activeSlug;
+        syncRecipientPlaceholder();
+      } else {
+        accountSelect.value = profiles[0].slug;
+        syncRecipientPlaceholder();
+      }
+    } else if (activeSlug && !currentRecipient) {
+      const gallery = await fetchPublicGallery(activeSlug);
+      if (disposed || !gallery.profile?.default_to) return;
+      recipientInput.placeholder = `Tên người nhận (vd: ${gallery.profile.default_to})`;
+    }
+  })();
+
+  accountSelect.addEventListener('change', () => {
+    applyActiveSlug(accountSelect.value, true);
+  });
 
   for (const btn of seasonButtons) {
     btn.addEventListener('click', () => {

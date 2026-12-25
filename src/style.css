@@ -231,6 +231,28 @@ body {
   border-radius: 28px;
 }
 
+.account-select {
+  height: 38px;
+  max-width: 210px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  outline: none;
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.account-select:focus {
+  background: #ffffff;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
 .recipient-input {
   height: 38px;
   width: 210px;
@@ -361,6 +383,12 @@ body {
   .btn {
     height: 36px;
     padding: 0 13px;
+    font-size: 12.5px;
+  }
+
+  .account-select {
+    height: 36px;
+    max-width: min(210px, calc(100vw - 56px));
     font-size: 12.5px;
   }
 

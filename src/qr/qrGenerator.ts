@@ -1,22 +1,9 @@
 import qrcode from 'qrcode-generator';
-import { buildNoelAbsoluteUrl } from '../router.ts';
 
 const utf8Encoder = new TextEncoder();
 
 // Ensure UTF-8 byte encoding so Vietnamese text and Unicode URLs encode cleanly.
 qrcode.stringToBytes = (text: string): number[] => Array.from(utf8Encoder.encode(text));
-
-// Đường dẫn dự phòng tương đối tới trang quà tặng Giáng Sinh /noel
-export const FIXED_QR_URL = '/noel';
-
-export function getDefaultQrUrl(recipientName?: string): string {
-  const cleanName = recipientName?.trim().replace(/\s+/g, ' ').slice(0, 28);
-  const origin =
-    typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null'
-      ? window.location.origin
-      : '';
-  return buildNoelAbsoluteUrl(cleanName ? { to: cleanName } : undefined, origin);
-}
 
 export interface QrModule {
   index: number;
@@ -53,11 +40,11 @@ function hash2D(row: number, col: number, seed: number): number {
 
 export function generateQrMatrix(text: string): QrMatrixData {
   const byteLength = utf8Encoder.encode(text).length;
-  // Version 8 (49x49 modules, >2x denser voxel resolution) with ECC H (30% recovery).
-  // Automatically falls back to auto-sizing if FIXED_QR_URL is replaced with a >80-byte URL.
-  const typeNumber = byteLength <= 80 ? 8 : 0;
+  // Version 8 (49x49 modules) with ECC M (15% recovery) holds up to 152 bytes,
+  // keeping dynamic multi-account URLs (?u=<slug>&to=<name>) at a fixed 49x49 grid.
+  const typeNumber = byteLength <= 152 ? 8 : 0;
 
-  const qr = qrcode(typeNumber, 'H');
+  const qr = qrcode(typeNumber, 'M');
   qr.addData(text);
   qr.make();
 

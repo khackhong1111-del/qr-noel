@@ -143,6 +143,23 @@ function normalizePhotoRow(row: Partial<CloudPhoto>): CloudPhoto {
   };
 }
 
+export async function fetchActivePublicSlugs(): Promise<UserProfile[]> {
+  const client = getClient();
+  if (!client) return [];
+  try {
+    const { data, error } = await client
+      .from(PROFILE_TABLE)
+      .select(PROFILE_SELECT)
+      .eq('is_active', true)
+      .order('role', { ascending: false })
+      .order('created_at', { ascending: true });
+    if (error || !data) return [];
+    return data as UserProfile[];
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchPublicGallery(slug?: string): Promise<PublicGalleryResult> {
   const client = getClient();
   if (!client) return { profile: null, photos: [] };
